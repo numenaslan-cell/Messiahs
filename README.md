@@ -1,6 +1,6 @@
 # AI憲法與執行閘門
 
-作者：陳嗣傑 Messiah Chen（Messiah D，GitHub @numenaslan-cell）
+作者：Messiah D（Messiah D，GitHub @numenaslan-cell）
 
 本專案收錄「AI憲法」（2026-12-14 統整版）全文，以及其附錄的執行代碼：一套 AI 高風險動作閘門。草擬過程有 AI 工具協助，但概念與決定屬於作者。
 
