@@ -45,8 +45,8 @@ bash "$DEMO_DIR/demo-start.sh"
 
 echo "== 5. 複製 repo 進 VM =="
 ssh_vm 'rm -rf /root/Messiahs && mkdir -p /root/Messiahs'
-tar -C "$REPO_DIR" --exclude=./.git --exclude=./demo/.work -cf - . | ssh_vm 'tar -C /root/Messiahs -xf -'
-ssh_vm 'cd /root/Messiahs && ls && sha256sum gate/*'
+tar -C "$REPO_DIR" --exclude=./.git --exclude=./demo/.work --exclude=__pycache__ -cf - . | ssh_vm 'tar -C /root/Messiahs -xf -'
+ssh_vm 'cd /root/Messiahs && ls && sha256sum gate/*.py gate/*.sh'
 
 echo "== 6. apt-get update，執行 gate/setup.sh =="
 ssh_vm 'apt-get update >/dev/null 2>&1 || apt-get update; cd /root/Messiahs/gate && sh setup.sh'

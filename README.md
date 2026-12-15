@@ -10,7 +10,8 @@
 - `gate/gate.py`：閘門本體
 - `gate/gate_plus.py`：補充代碼（六位元附則、查個人資料例外、外部工具接口）
 - `gate/gate_strict.py`：查證代碼（來源必須打得開，且網頁裡找得到引文）
-- `gate/setup.sh`：帳號隔離腳本（僅限 Linux），並對 aiagent 帳號開啟系統稽核（auditd）
+- `gate/setup.sh`：帳號隔離腳本（僅限 Linux），並對 aiagent、aigate 帳號開啟系統稽核（auditd）；安裝啟動入口 `/usr/local/bin/ai-run`
+- `demo/bypass-test.sh`：同帳號繞過測試（在 demo VM 內以 root 執行；`demo/demo-run.sh` 會在示範後接著執行）
 - [demo/](demo/README.md)：在 qemu 虛擬機裡示範閘門與系統稽核（demo-setup.sh 從零建立，demo-start.sh／demo-run.sh／demo-stop.sh 啟動、示範、關機）
 
 代碼從 docx 原文抽出；2026-12-15 修改 gate.py、gate_plus.py、gate_strict.py 後，這三個檔案的 SHA-256 已更新，setup.sh 於 2026-12-15 加入系統稽核，檢查碼已更新。可用 `sha256sum gate/*` 核對。依第十一條，代碼與條文不一致時，以條文為準。
@@ -63,10 +64,23 @@ AI 經 socket 送的請求格式（摘自代碼說明）：
 - 目前只接 delete 與 read_private。
 - 密碼與身分資料僅靠格式比對；是否查特定個人靠申報與關鍵字判斷，仍可能漏。
 - lookup、send_external、spend、publish 需用戶接上自己的服務，沒接不執行。
-- 同帳號繞過與假來源仍未解決。
+- 同帳號繞過：2026-12-15 依用戶指示「漏洞也補上吧」修補，在 Linux 上以 setup.sh 部署並經 ai-run 啟動 AI 時：
+  - 閘門用 SO_PEERCRED 檢查連線另一端，只接受 aiagent；aigate、root 或其他帳號的連線一律拒絕並記入閘門紀錄。
+  - 閘門代碼與資料夾歸 root，aigate 與 aiagent 都不能修改；閘門紀錄 log.jsonl 與紀錄資料夾設為只能附加（chattr +a），aigate 也不能覆寫、截斷、刪除或改名。
+  - aigate 與 aiagent 都是 nologin、鎖住密碼、沒有 sudo、不在高權限群組；su 只允許 wheel 群組。setup.sh 發現 sudoers 或高權限群組讓這兩個帳號能提權時會停止。
+  - ai-run 以 aiagent 啟動 AI 並設定 no_new_privs，setuid 程式不能藉此提權。
+  - 系統稽核同時記錄 aigate 的動作，並監看閘門代碼、閘門紀錄與帳號設定檔的寫入與屬性變更。
+- 仍有的限制：
+  - 若用戶自己以 root 啟動 AI，以上措施都擋不住。
+  - 若不經 ai-run、直接以 aiagent 啟動 AI，就沒有 no_new_privs；此時 sudo 仍因密碼鎖定且沒有 sudoers 授權而失敗，su 仍被 wheel 限制，但其他 setuid 程式的行為未逐一測試。
+  - 紀錄的 head 檔不能設為只能附加（閘門要更新它），aigate 改得動；但閘門下次讀取會發現筆數不符並拒絕服務。
+  - aigate 仍能修改自己擁有的受保護資料夾 /srv/aigate/protected 內的檔案。
+  - root 可以清除 chattr 屬性並修改任何東西；能控制核心或實體機器的人不受限制。
+  - 閘門代碼改為所有人可讀（0644），但仍不可寫。
+  - 假來源仍未解決。
 - gate_strict.py 以假網頁測過，未實際連網；只能證明引文出現在該網頁，不能證明說法為真。
 - setup.sh 僅限 Linux。
-- 系統稽核（auditd）記錄 aiagent 的 execve、開檔、刪除、改名、權限變更與 connect；不記錄已開啟檔案的寫入內容，也不記錄網路傳送的內容。稽核規則鎖定（-e 2）後要修改須重開機。auditd 未安裝或核心稽核不支援時 setup.sh 會停止。
+- 系統稽核（auditd）記錄 aiagent 與 aigate 的 execve、開檔、刪除、改名、權限變更與 connect；不記錄已開啟檔案的寫入內容，也不記錄網路傳送的內容。稽核規則鎖定（-e 2）後要修改須重開機。auditd 未安裝或核心稽核不支援時 setup.sh 會停止。
 
 ## 授權
 

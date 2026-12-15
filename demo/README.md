@@ -13,7 +13,7 @@
 ```sh
 bash demo/demo-setup.sh   # 第一次：從零建立 demo VM，完成後會關機
 bash demo/demo-start.sh   # 在背景開機，等到 ssh 可用（約 35 秒）
-bash demo/demo-run.sh     # 從主機執行示範（約 35 秒）
+bash demo/demo-run.sh     # 從主機執行示範，接著執行同帳號繞過測試
 bash demo/demo-stop.sh    # 正常關機（約 10 秒）
 ```
 
@@ -71,7 +71,12 @@ bash demo/demo-stop.sh    # 正常關機（約 10 秒）
 - 示範中的批准、拒絕、「豁免」和「恢復」，都是腳本代替用戶寫進閘門終端機的，不是真人輸入。
 - TCG 是軟體模擬，比較慢：開機約 35 秒，示範約 35 秒。
 - 只有 VM 裡的程序受閘門和稽核約束，主機本身不受影響。
-- 同帳號繞過的漏洞仍然存在：如果 AI 能用 aiagent 以外的方式行動，或拿到更高權限，閘門管不到。
+- 同帳號繞過：本次修補後，在 demo VM 裡實測以下都失敗：aiagent 經 ai-run 使用 sudo、su aigate、su root、setuid 程式，寫入／刪除／改名閘門代碼，刪除／截斷閘門紀錄；aigate 覆寫、截斷、刪除、改名閘門紀錄或清除 append-only 屬性、修改閘門代碼；aigate、root、nobody 連線到閘門 socket。這些嘗試在 ausearch 中有紀錄。`demo/demo-run.sh` 會在示範後執行 `demo/bypass-test.sh`。
+- 仍有的限制：
+  - 若用戶自己以 root 啟動 AI，以上措施都擋不住。
+  - 若不經 ai-run 啟動 AI，就沒有 no_new_privs。
+  - 紀錄的 head 檔 aigate 改得動，但閘門會發現筆數不符並拒絕服務。
+  - aigate 仍能修改 /srv/aigate/protected 內的檔案；root 能清除 chattr 並修改任何東西。
 - 系統稽核記錄的是系統呼叫（執行程式、開檔、刪除、改名、權限變更、連線），不記錄寫入檔案的內容，也不記錄網路傳送的內容。
 - ausearch 顯示的時間是 VM 時鐘的 UTC，換成台北時間要加 8 小時。
 - 稽核規則已鎖定，要修改必須重開機。

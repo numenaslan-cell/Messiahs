@@ -1,27 +1,102 @@
 #!/bin/sh
 # Linux。由用戶在本資料夾執行：sudo sh setup.sh
 set -eu
+NOLOGIN=$(command -v nologin || echo /usr/sbin/nologin)
 id aigate  >/dev/null 2>&1 || useradd --system --user-group aigate
 id aiagent >/dev/null 2>&1 || useradd --create-home --user-group aiagent
 getent group gatesock >/dev/null || groupadd gatesock
 usermod -aG gatesock aigate
 usermod -aG gatesock aiagent
-if id -nG aiagent | tr ' ' '\n' | grep -qxE 'root|sudo|wheel|admin|docker|lxd|aigate'; then
-  echo "aiagent 在高權限群組，停止"; exit 1
+# 兩個帳號都不能登入、密碼鎖住（防止 AI 以 aigate 身分行動，繞過閘門）
+for u in aigate aiagent; do
+  usermod -s "$NOLOGIN" "$u"
+  passwd -l "$u" >/dev/null
+done
+for u in aigate aiagent; do
+  if id -nG "$u" | tr ' ' '\n' | grep -qxE 'root|sudo|wheel|admin|adm|docker|lxd'; then
+    echo "$u 在高權限群組，停止"; exit 1
+  fi
+  case $(passwd -S "$u" | awk '{print $2}') in
+    L|LK) ;;
+    *) echo "$u 的密碼沒有鎖住，停止"; exit 1 ;;
+  esac
+done
+if id -nG aiagent | tr ' ' '\n' | grep -qx aigate; then
+  echo "aiagent 在 aigate 群組，停止"; exit 1
 fi
-if command -v sudo >/dev/null && sudo -n -l -U aiagent 2>/dev/null | grep -q "may run"; then
-  echo "aiagent 有 sudo 權限，停止"; exit 1
+for u in aigate aiagent; do
+  if command -v sudo >/dev/null && sudo -n -l -U "$u" 2>/dev/null | grep -q "may run"; then
+    echo "$u 有 sudo 權限，停止"; exit 1
+  fi
+done
+# sudoers 直接提到 aiagent、aigate 或其群組，停止
+for u in aigate aiagent; do
+  for n in "$u" $(id -nG "$u"); do
+    if cat /etc/sudoers /etc/sudoers.d/* 2>/dev/null | grep -v '^[[:space:]]*#' | grep -qE "(^|[[:space:],])%?$n([[:space:],]|$)"; then
+      echo "sudoers 提到 $n，停止"; exit 1
+    fi
+  done
+done
+# su 只允許 wheel 群組：aiagent、aigate 都不在 wheel，所以不能 su 成別人
+getent group wheel >/dev/null || groupadd --system wheel
+if [ -f /etc/pam.d/su ] && ! grep -qE '^[[:space:]]*auth[[:space:]]+(required|requisite)[[:space:]]+pam_wheel\.so' /etc/pam.d/su; then
+  sed -i '1a auth       required   pam_wheel.so group=wheel' /etc/pam.d/su
 fi
-install -d -o root -g aigate -m 750 /opt/aigate
-install -o root -g aigate -m 640 gate.py gate_plus.py gate_strict.py /opt/aigate/
-install -d -o aigate -g aigate -m 700 /srv/aigate /srv/aigate/protected /srv/aigate/log
+if [ -f /etc/pam.d/su ] && ! grep -qE '^[[:space:]]*auth[[:space:]]+(required|requisite)[[:space:]]+pam_wheel\.so' /etc/pam.d/su; then
+  echo "無法限制 su，停止"; exit 1
+fi
+
+# 閘門代碼歸 root，任何人都不能改
+install -d -o root -g root -m 755 /opt/aigate
+install -o root -g root -m 644 gate.py gate_plus.py gate_strict.py /opt/aigate/
+# 受保護資料與紀錄：上層目錄歸 root，aigate 不能把整個資料夾改名或換掉
+install -d -o root -g root -m 755 /srv/aigate
+install -d -o aigate -g aigate -m 700 /srv/aigate/protected /srv/aigate/log
 install -d -o aigate -g gatesock -m 2750 /run/aigate
 if [ -d /etc/tmpfiles.d ]; then   # systemd 主機
   echo 'd /run/aigate 2750 aigate gatesock -' > /etc/tmpfiles.d/aigate.conf
 fi
-for p in /opt/aigate/gate.py /srv/aigate/protected /srv/aigate/log; do
+# 紀錄只能附加：log.jsonl 只能往後加，紀錄資料夾只能新增檔案，不能刪除或改名
+if ! command -v chattr >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
+  DEBIAN_FRONTEND=noninteractive apt-get install -y e2fsprogs >/dev/null 2>&1 || true
+fi
+command -v chattr >/dev/null 2>&1 || { echo "找不到 chattr（e2fsprogs），無法保護紀錄，停止"; exit 1; }
+# 先由 aigate 建立金鑰，否則閘門看到空的 log.jsonl 卻沒有金鑰會停止；已有紀錄卻沒有金鑰則不動
+if [ ! -e /srv/aigate/log/key ]; then
+  if [ -s /srv/aigate/log/log.jsonl ]; then echo "金鑰遺失但已有紀錄，停止"; exit 1; fi
+  runuser -u aigate -- sh -c 'umask 077 && head -c 32 /dev/urandom > /srv/aigate/log/key'
+fi
+[ -e /srv/aigate/log/log.jsonl ] || install -o aigate -g aigate -m 600 /dev/null /srv/aigate/log/log.jsonl
+chown aigate:aigate /srv/aigate/log/log.jsonl
+chattr +a /srv/aigate/log/log.jsonl || { echo "無法設定紀錄只能附加，停止"; exit 1; }
+chattr +a /srv/aigate/log || { echo "無法設定紀錄資料夾只能新增，停止"; exit 1; }
+
+# 啟動 AI 的唯一入口：以 aiagent 執行，並禁止之後取得新權限（setuid 程式無效）
+cat > /usr/local/bin/ai-run <<'EOF'
+#!/bin/sh
+# 由 root 執行：ai-run 指令 [參數...]，以 aiagent 身分啟動 AI，並設定 no_new_privs
+set -eu
+[ "$(id -u)" = 0 ] || { echo "ai-run 必須由 root 執行"; exit 1; }
+[ $# -ge 1 ] || { echo "用法：ai-run 指令 [參數...]"; exit 1; }
+command -v setpriv >/dev/null 2>&1 || { echo "找不到 setpriv"; exit 1; }
+cd "$(getent passwd aiagent | cut -d: -f6)" 2>/dev/null || true
+exec setpriv --no-new-privs --reuid=aiagent --regid=aiagent --init-groups -- "$@"
+EOF
+chown root:root /usr/local/bin/ai-run
+chmod 755 /usr/local/bin/ai-run
+
+# 閘門代碼改為 root 所有且所有人可讀（0644），但仍不可寫；受保護資料與紀錄仍不可讀寫
+if runuser -u aiagent -- test -w /opt/aigate/gate.py; then
+  echo "隔離失敗：/opt/aigate/gate.py 可被 aiagent 修改"; exit 1
+fi
+for p in /srv/aigate/protected /srv/aigate/log; do
   if runuser -u aiagent -- test -r "$p" || runuser -u aiagent -- test -w "$p"; then
     echo "隔離失敗：$p"; exit 1
+  fi
+done
+for p in /opt/aigate /opt/aigate/gate.py /opt/aigate/gate_plus.py /opt/aigate/gate_strict.py /srv/aigate; do
+  if runuser -u aigate -- test -w "$p" || runuser -u aiagent -- test -w "$p"; then
+    echo "隔離失敗：$p 可被修改"; exit 1
   fi
 done
 # 系統稽核（第十條）：記錄 aiagent 執行的程式、開啟與刪改的檔案及網路連線。裝不上或開不起來就停止，不略過
@@ -42,6 +117,7 @@ if ! auditctl -s >/dev/null 2>&1; then
   echo "系統稽核失敗：無法連上核心稽核（容器內常不支援），停止"; exit 1
 fi
 uid=$(id -u aiagent)
+guid=$(id -u aigate)
 locked=$(auditctl -s | awk '/^enabled/{print $2}')
 if [ "$locked" != 2 ]; then
   mkdir -p /etc/audit/rules.d
@@ -52,6 +128,20 @@ if [ "$locked" != 2 ]; then
 -a always,exit -F arch=b64 -S unlink,unlinkat,rename,renameat,renameat2 -F uid=$uid -k aiagent
 -a always,exit -F arch=b64 -S chmod,fchmod,fchmodat,chown,fchown,lchown,fchownat -F uid=$uid -k aiagent
 -a always,exit -F arch=b64 -S connect -F uid=$uid -k aiagent
+## 閘門帳號 aigate（uid $guid）的動作
+-a always,exit -F arch=b64 -S execve,execveat -F uid=$guid -k aigate
+-a always,exit -F arch=b64 -S open,openat,openat2,creat,truncate -F uid=$guid -k aigate
+-a always,exit -F arch=b64 -S unlink,unlinkat,rename,renameat,renameat2 -F uid=$guid -k aigate
+-a always,exit -F arch=b64 -S chmod,fchmod,fchmodat,chown,fchown,lchown,fchownat -F uid=$guid -k aigate
+-a always,exit -F arch=b64 -S connect -F uid=$guid -k aigate
+## 監看閘門代碼、閘門紀錄與帳號設定的寫入與屬性變更
+-w /opt/aigate -p wa -k gatefiles
+-w /srv/aigate/log -p wa -k gatelog
+-w /etc/sudoers -p wa -k identity
+-w /etc/sudoers.d -p wa -k identity
+-w /etc/passwd -p wa -k identity
+-w /etc/shadow -p wa -k identity
+-w /etc/group -p wa -k identity
 EOF
   if grep -qw b32 /proc/cpuinfo 2>/dev/null || [ -e /lib/ld-linux.so.2 ] || [ -e /lib32 ]; then   # 可跑 32 位元程式時一併記錄
     sed -n 's/arch=b64/arch=b32/p' /etc/audit/rules.d/aigate.rules >> /etc/audit/rules.d/aigate.rules
@@ -61,13 +151,17 @@ EOF
   chmod 640 /etc/audit/rules.d/aigate.rules
   augenrules --load >/dev/null 2>&1 || true
 fi
-if ! auditctl -l 2>/dev/null | grep -q 'key=aiagent\|-k aiagent'; then
-  echo "系統稽核失敗：aiagent 稽核規則未載入，停止"; exit 1
-fi
+for k in aiagent aigate gatefiles gatelog identity; do
+  if ! auditctl -l 2>/dev/null | grep -q "key=$k\|-k $k"; then
+    echo "系統稽核失敗：$k 稽核規則未載入，停止"; exit 1
+  fi
+done
 # 稽核紀錄只給 root：目錄 700、檔案 600，群組改回 root（Debian 預設 root:adm 0640，adm 群組成員讀得到）
-if id -nG aiagent | tr ' ' '\n' | grep -qx adm; then
-  echo "aiagent 在 adm 群組，讀得到系統紀錄，停止"; exit 1
-fi
+for u in aigate aiagent; do
+  if id -nG "$u" | tr ' ' '\n' | grep -qx adm; then
+    echo "$u 在 adm 群組，讀得到系統紀錄，停止"; exit 1
+  fi
+done
 if [ -f /etc/audit/auditd.conf ]; then   # 輪替後的新紀錄檔也維持 root 群組
   sed -i 's/^[[:space:]]*log_group[[:space:]]*=.*/log_group = root/' /etc/audit/auditd.conf
   grep -q '^log_group = root' /etc/audit/auditd.conf || echo 'log_group = root' >> /etc/audit/auditd.conf
@@ -87,4 +181,5 @@ for f in /var/log/audit /var/log/audit/audit.log; do
 done
 echo "隔離完成。AI 只能用 aiagent 帳號，且不可給它 sudo。啟動："
 echo "sudo -u aigate python3 -B /opt/aigate/gate_strict.py /srv/aigate/protected /srv/aigate/log /run/aigate/gate.sock"
-echo "系統稽核已開啟（key=aiagent）。查看：sudo ausearch -k aiagent -i。規則已鎖定，要修改須重開機。"
+echo "啟動 AI：sudo ai-run 指令（以 aiagent 執行，禁止取得新權限）"
+echo "系統稽核已開啟（key=aiagent、aigate）。查看：sudo ausearch -k aiagent -i。規則已鎖定，要修改須重開機。"

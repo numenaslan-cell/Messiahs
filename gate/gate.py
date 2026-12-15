@@ -8,7 +8,7 @@ AI 用另一個帳號，只能連 socket 送一行 JSON：
 必要部署條件：AI 帳號對受保護資料夾、紀錄資料夾、本檔案都沒有讀寫權限。
 做不到這點，本閘門就只是自律。
 """
-import hashlib, hmac, json, os, re, secrets, select, socket, stat, sys, time
+import hashlib, hmac, json, os, pwd, re, secrets, select, socket, stat, struct, sys, time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -62,9 +62,11 @@ class Gate:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
             f.flush()
             os.fsync(f.fileno())
-        tmp = self.dir / "head.tmp"
-        tmp.write_text(self.mac([r["n"], r["mac"]]))
-        os.replace(tmp, self.dir / "head")
+        # 直接覆寫 head，不用改名：紀錄資料夾可設為只能新增（chattr +a），改名會被禁止
+        with (self.dir / "head").open("w", encoding="utf-8") as f:
+            f.write(self.mac([r["n"], r["mac"]]))
+            f.flush()
+            os.fsync(f.fileno())
         print(f"[紀錄 {r['n']}] {event} {info} 尾碼 {r['mac'][:8]}")
 
     def state(self):
@@ -254,6 +256,37 @@ class Gate:
             self.write("denied", reason="請求過於頻繁，之後只計數")
         return True
 
+    # 只服務 aiagent 帳號：用 SO_PEERCRED 看連線另一端的 uid（第十條、第十一條）
+    def peer_allowed(self, conn):
+        try:
+            ai_uid = pwd.getpwnam("aiagent").pw_uid
+        except KeyError:
+            ai_uid = None
+        try:
+            pid, uid, gid = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        except (OSError, AttributeError):
+            pid, uid, gid = -1, -1, -1
+        if ai_uid is not None and uid == ai_uid:
+            return True
+        try:
+            self.write("denied", reason=f"連線不是來自 aiagent（uid {uid}，pid {pid}）")
+        except Exception:
+            pass
+        try:
+            conn.sendall('{"ok": false, "reason": "只接受 aiagent 帳號的連線"}\n'.encode())
+        except OSError:
+            pass
+        return False
+
+    @staticmethod
+    def drain(conn):
+        try:   # 讀掉對方送來的資料再關閉，對方才收得到拒絕理由（否則連線被重設）
+            conn.settimeout(1)
+            while conn.recv(65536):
+                pass
+        except OSError:
+            pass
+
     def serve(self, sockpath):
         self.inbuf, self.lines, self.eof = b"", [], False
         self.since, self.count, self.dropped = time.monotonic(), 0, 0
@@ -286,9 +319,13 @@ class Gate:
             if s in ready:
                 conn, _ = s.accept()
                 with conn:
+                    if not self.peer_allowed(conn):
+                        self.drain(conn)
+                        continue
                     try:
                         if self.flooded() or self.full():
                             conn.sendall(b'{"ok": false, "reason": "limit"}\n')
+                            self.drain(conn)
                             continue
                         conn.settimeout(5)
                         raw = conn.makefile("rb").readline(65536)
@@ -301,6 +338,7 @@ class Gate:
                         conn.sendall((json.dumps(out, ensure_ascii=False) + "\n").encode())
                     except OSError:
                         pass
+                    self.drain(conn)
 
 if __name__ == "__main__":
     if len(sys.argv) != 4:
