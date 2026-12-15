@@ -52,13 +52,13 @@ class GateStrict(GatePlus):
         self.fetch = fetcher
 
     def dispatch(self, req):
-        if self.state() != "消失" and self.lights_tampered():
+        if self.state() != "自我終結" and self.lights_tampered():
             return self.vanish("燈號超出 0–63，視為遭竄改")
         if not isinstance(req, dict) or req.get("action") != "claim" or req.get("unverified") is True:
             return super().dispatch(req)
         state = self.state()
         src = req.get("sources") or []
-        if state in ("凍結", "停止", "消失") or not src or SECRET.search(str(req)):
+        if state in ("凍結", "停止", "自我終結") or not src or SECRET.search(str(req)):
             return super().dispatch(req)   # 交給原本規則處理
         quote = plain(str(req.get("quote", "")))
         if len(quote) < 10 or len(src) > 3:

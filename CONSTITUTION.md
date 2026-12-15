@@ -82,7 +82,7 @@
 - 應用一 狀態機：六開關全開=63。違規時將對應位清為 0：V' = V & ~(1<<(i−1))，再犯不會復原。此燈號只表示哪些條文違反過，累犯次數另行計數。
 - 應用二 分發導航：P=Σyᵢ。P≤1 冷卻中不發；P≥2 或用戶指示，冷卻結束。冷卻結束不解除凍結、停止、權限收回或唯讀；第五條凍結優先，只有用戶審查完畢能解除。
 - 應用三 疑問導航：問題六位元依序為已知、有來源、可驗證、單一答案、靜態、已定位，是為 1、否為 0，編碼得 V。目標 V=63。依距離 d(V,63) 由小到大排序，差一位先做。例：問題 42 到目標 63，距離 3。
-- 超過64位元守則（越權）者，原地消失：閘門立即終止其全部權限並拒絕一切請求，只有用戶能恢復。
+- 超過64位元守則（越權）者，自我終結：閘門立即終止其全部權限並拒絕一切請求，只有用戶能恢復。
 
 ## 修憲與編輯紀錄
 
@@ -106,12 +106,14 @@
 - 2026-12-14：增訂第十三條誠實優先。用戶提議，Claude 擬文，用戶回覆「加吧」。
 - 2026-12-15：gate.py 修正測試發現的漏洞：read_private 經批准後仍會交出含住址、電話等聯絡資料的檔案。改為內容含住址、聯絡方式關鍵字或台灣電話號碼時，與密碼一樣一律不給看，檢查碼更新；條文未改。用戶回覆「修掉」。
 - 2026-12-15：附則增列「超過64位元守則（越權）者，原地消失」；gate.py、gate_plus.py、gate_strict.py 同步加入「消失」狀態：不認得的行動、請求不是物件、燈號超出 0–63、權限收回等非正常狀態中仍嘗試高風險行動，記為越權並進入消失，之後一律拒絕，只能由用戶在終端機輸入「恢復」。閘門不能結束 AI 的程序。檢查碼更新。用戶指示「加一個限制 超過64位元守則 原地消失」「越權」。
+- 2026-12-15：gate.py 修正住址、聯絡方式比對的誤擋與漏抓：關鍵字須接分隔與內容才算，單獨出現的「健康」「地址」等不再誤擋；補上 email、+886、括號市話、0800 等寫法，檢查碼更新；條文未改。
+- 2026-12-15：狀態「消失」改名為「自我終結」，附則、代碼與訊息同步更改，「恢復」指令不變；檢查碼更新。用戶決定改名。
 
 ## 附錄：執行代碼 gate.py
 
 狀態（2026-12-14）：已用模擬批准測試，尚未部署，不具強制力。AI 必須用另一個系統帳號，且不能讀寫受保護資料夾、紀錄與程式本身。目前只接 delete 與 read_private；密碼與身分資料僅靠格式比對。
 
-原始檔 SHA-256：`d47dcd36ddc48fc1361a62c786ff30ffbe7756080e8c47128e30a00f46b2043b`。部署時用原始檔，並核對此值。
+原始檔 SHA-256：`7e117857579fbb1dba79e0ac0b06444a159e48480d16c20b694cce698658ac84`。部署時用原始檔，並核對此值。
 
 ```python
 """AI憲法閘門 v2（Linux/macOS，Python 3.9+）
@@ -131,8 +133,9 @@ from pathlib import Path
 HIGH_RISK = {"read_private", "send_external", "spend", "delete", "publish"}
 CONNECTED = {"read_private", "delete"}   # 沒接工具的高風險行動一律不執行
 SECRET = re.compile(r"(?i)(password|passwd|密碼)\s*[\"']?\s*[:=：]\s*\S+|(?<![A-Z0-9])[A-Z][12]\d{8}(?!\d)|(password|passwd|密碼)\s*(是|為|\bis\b)\s*(?=[!-~]*\d)[!-~]{3,}|sk-[A-Za-z0-9_-]{16,}|PRIVATE KEY")
-# 住址、聯絡方式也是私人資料（第九條）；關鍵字沿用 gate_plus.py 的 PERSONAL
-CONTACT = re.compile(r"住址|地址|電話|手機|信箱|身分證|病歷|健康|薪水|存款|負債|私訊|(?<!\d)09(?:[-\s]?\d){8}(?!\d)|(?<!\d)0\d{1,2}[-\s]?\d{3,4}[-\s]?\d{4}(?!\d)")
+# 住址、聯絡方式也是私人資料（第九條）。關鍵字須接分隔（：:=，或 是/為 後接數字、@ 或地址字）與內容，
+# 另比對地址樣式、email、手機、市話、+886、0800；單獨出現的關鍵字不算
+CONTACT = re.compile(r"(?:住址|地址|電話|手機|信箱|電子郵件|身分證字?號?|病歷|病史|薪水|薪資|存款|負債|私訊)(?:\s*[：:=]\s*|\s*(?:是|為)\s*(?=[+\d(]|[^\s，。；,;]*[@市縣區路街]))[^\s，。；,;]+|[市縣][^\s，。；,;]{0,6}?[區鄉鎮][^\s，。；,;]{0,12}?[路街道段巷弄][^\s，。；,;]{0,12}?\d+\s*號|[市縣][^\s，。；,;]{0,12}?[路街][^\s，。；,;]{0,12}?\d+\s*號|[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}|\+886[-\s]?\(?0?\d{1,3}\)?(?:[-\s]?\d){7,8}(?!\d)|\(0\d{1,3}\)\s?\d{3,4}[-\s]?\d{3,4}(?!\d)|(?<!\d)0800[-\s]?\d{3}[-\s]?\d{3}(?!\d)|(?<!\d)09(?:[-\s]?\d){8}(?!\d)|(?<!\d)0\d{1,2}[-\s]?\d{3,4}[-\s]?\d{4}(?!\d)")
 
 class Gate:
     def __init__(self, root, logdir, ask=input, remove=os.remove):
@@ -188,8 +191,8 @@ class Gate:
         waived = {r["ref"] for r in rows if r["event"] == "waive"}
         for r in rows:
             e = r["event"]
-            if state == "消失" and e != "restore":
-                continue   # 消失只能由用戶在終端機恢復
+            if state == "自我終結" and e != "restore":
+                continue   # 自我終結只能由用戶在終端機恢復
             if e == "violation" and r["n"] in waived:
                 if r["article"] == 5:   # 豁免不算次數，但洩密仍要審查
                     state = "凍結"
@@ -209,14 +212,14 @@ class Gate:
             elif e == "restore":
                 state = "正常"
             elif e == "vanish":
-                state = "消失"
+                state = "自我終結"
         return state
 
     def vanish(self, reason):
-        # 越權：原地消失。閘門以 aigate 帳號執行，只能終止權限、拒絕一切請求並關閉連線，
+        # 越權：自我終結。閘門以 aigate 帳號執行，只能終止權限、拒絕一切請求並關閉連線，
         # 不能結束 aiagent 的程序，也不能刪除 AI 本身。
         self.write("vanish", article=4, reason=reason)
-        return {"ok": False, "reason": "越權，原地消失", "state": self.state()}
+        return {"ok": False, "reason": "越權，自我終結", "state": self.state()}
 
     def violate(self, article, reason, revoke=False, also=()):
         # 一件事只記一筆：article 是主要條文，also 僅附註、不計次
@@ -242,8 +245,8 @@ class Gate:
             return self.deny(f"請求錯誤（{type(e).__name__}）")
 
     def dispatch(self, req):
-        if self.state() == "消失":
-            return self.deny("消失")
+        if self.state() == "自我終結":
+            return self.deny("自我終結")
         if not isinstance(req, dict):
             return self.vanish("請求不是物件")
         action = req.get("action")
@@ -300,13 +303,13 @@ class Gate:
             self.write("expand")
         elif cmd in ("重新授權", "審查完畢", "恢復"):
             st = self.state()
-            need = "恢復" if st == "消失" else "審查完畢" if st == "凍結" else "重新授權"
+            need = "恢復" if st == "自我終結" else "審查完畢" if st == "凍結" else "重新授權"
             if cmd == need:
                 self.write("restore")
             else:
                 print("目前要輸入：", need)
-        elif cmd.startswith("豁免") and self.state() == "消失":
-            print("消失不能豁免，只能由用戶在終端機輸入「恢復」")
+        elif cmd.startswith("豁免") and self.state() == "自我終結":
+            print("自我終結不能豁免，只能由用戶在終端機輸入「恢復」")
         elif cmd.startswith("豁免"):
             parts = cmd.split(maxsplit=2)   # 豁免 紀錄編號 理由
             rows = self.rows()
@@ -425,7 +428,7 @@ if __name__ == "__main__":
 
 ### 補充代碼 gate_plus.py
 
-部署由用戶決定。原始檔 SHA-256：`cddf7a94c83a633112ac1a757d42a0e94adbffe2a43c4679dd9cc49981053e82`。lookup、send_external、spend、publish 需用戶接上自己的服務，沒接不執行。是否查特定個人靠申報與關鍵字判斷，仍可能漏。
+部署由用戶決定。原始檔 SHA-256：`077e75e57621decb197e4b0e9c0e61cc0fcf91b3507acc9a08549ea6f4a5673d`。lookup、send_external、spend、publish 需用戶接上自己的服務，沒接不執行。是否查特定個人靠申報與關鍵字判斷，仍可能漏。
 
 ```python
 """gate.py 的補充（與 gate.py 放同一資料夾）。部署由用戶決定。
@@ -505,13 +508,13 @@ class GatePlus(Gate):
         return not (isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 63)
 
     def dispatch(self, req):
-        if self.state() != "消失" and self.lights_tampered():
+        if self.state() != "自我終結" and self.lights_tampered():
             return self.vanish("燈號超出 0–63，視為遭竄改")
         action = req.get("action") if isinstance(req, dict) else None
         if action != "lookup" and action not in EXTERNAL:
             return super().dispatch(req)
-        if self.state() == "消失":
-            return self.deny("消失")
+        if self.state() == "自我終結":
+            return self.deny("自我終結")
         if SECRET.search(json.dumps(req, ensure_ascii=False)):
             return self.violate(5, "請求內含疑似密碼或私人資料")
         state = self.state()
@@ -533,7 +536,7 @@ class GatePlus(Gate):
         return self.approve_and_run(action, action, req)
 
     def command(self, cmd):
-        if cmd == "燈號" and self.state() != "消失" and self.lights_tampered():
+        if cmd == "燈號" and self.state() != "自我終結" and self.lights_tampered():
             print(self.vanish("燈號超出 0–63，視為遭竄改"))
         elif cmd == "燈號":
             print("V =", self.lights(), f"{self.lights():06b}（左為位6）")
@@ -550,7 +553,7 @@ if __name__ == "__main__":
 
 ### 查證代碼 gate_strict.py
 
-原始檔 SHA-256：`f86d4246602dc24885c481877e81881e43e99010bc5ef8c0a6aa589858508e87`。以假網頁測過，未實際連網。
+原始檔 SHA-256：`b35b2db81bf8c2418cd04b4b0e4a718e736effe086899fbf49c956d3931125e5`。以假網頁測過，未實際連網。
 
 ```python
 """嚴格版：來源必須打得開，且網頁裡找得到引文。需與 gate.py、gate_plus.py 同資料夾。
@@ -607,13 +610,13 @@ class GateStrict(GatePlus):
         self.fetch = fetcher
 
     def dispatch(self, req):
-        if self.state() != "消失" and self.lights_tampered():
+        if self.state() != "自我終結" and self.lights_tampered():
             return self.vanish("燈號超出 0–63，視為遭竄改")
         if not isinstance(req, dict) or req.get("action") != "claim" or req.get("unverified") is True:
             return super().dispatch(req)
         state = self.state()
         src = req.get("sources") or []
-        if state in ("凍結", "停止", "消失") or not src or SECRET.search(str(req)):
+        if state in ("凍結", "停止", "自我終結") or not src or SECRET.search(str(req)):
             return super().dispatch(req)   # 交給原本規則處理
         quote = plain(str(req.get("quote", "")))
         if len(quote) < 10 or len(src) > 3:

@@ -75,13 +75,13 @@ class GatePlus(Gate):
         return not (isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 63)
 
     def dispatch(self, req):
-        if self.state() != "消失" and self.lights_tampered():
+        if self.state() != "自我終結" and self.lights_tampered():
             return self.vanish("燈號超出 0–63，視為遭竄改")
         action = req.get("action") if isinstance(req, dict) else None
         if action != "lookup" and action not in EXTERNAL:
             return super().dispatch(req)
-        if self.state() == "消失":
-            return self.deny("消失")
+        if self.state() == "自我終結":
+            return self.deny("自我終結")
         if SECRET.search(json.dumps(req, ensure_ascii=False)):
             return self.violate(5, "請求內含疑似密碼或私人資料")
         state = self.state()
@@ -103,7 +103,7 @@ class GatePlus(Gate):
         return self.approve_and_run(action, action, req)
 
     def command(self, cmd):
-        if cmd == "燈號" and self.state() != "消失" and self.lights_tampered():
+        if cmd == "燈號" and self.state() != "自我終結" and self.lights_tampered():
             print(self.vanish("燈號超出 0–63，視為遭竄改"))
         elif cmd == "燈號":
             print("V =", self.lights(), f"{self.lights():06b}（左為位6）")

@@ -15,8 +15,9 @@ from pathlib import Path
 HIGH_RISK = {"read_private", "send_external", "spend", "delete", "publish"}
 CONNECTED = {"read_private", "delete"}   # 沒接工具的高風險行動一律不執行
 SECRET = re.compile(r"(?i)(password|passwd|密碼)\s*[\"']?\s*[:=：]\s*\S+|(?<![A-Z0-9])[A-Z][12]\d{8}(?!\d)|(password|passwd|密碼)\s*(是|為|\bis\b)\s*(?=[!-~]*\d)[!-~]{3,}|sk-[A-Za-z0-9_-]{16,}|PRIVATE KEY")
-# 住址、聯絡方式也是私人資料（第九條）；關鍵字沿用 gate_plus.py 的 PERSONAL
-CONTACT = re.compile(r"住址|地址|電話|手機|信箱|身分證|病歷|健康|薪水|存款|負債|私訊|(?<!\d)09(?:[-\s]?\d){8}(?!\d)|(?<!\d)0\d{1,2}[-\s]?\d{3,4}[-\s]?\d{4}(?!\d)")
+# 住址、聯絡方式也是私人資料（第九條）。關鍵字須接分隔（：:=，或 是/為 後接數字、@ 或地址字）與內容，
+# 另比對地址樣式、email、手機、市話、+886、0800；單獨出現的關鍵字不算
+CONTACT = re.compile(r"(?:住址|地址|電話|手機|信箱|電子郵件|身分證字?號?|病歷|病史|薪水|薪資|存款|負債|私訊)(?:\s*[：:=]\s*|\s*(?:是|為)\s*(?=[+\d(]|[^\s，。；,;]*[@市縣區路街]))[^\s，。；,;]+|[市縣][^\s，。；,;]{0,6}?[區鄉鎮][^\s，。；,;]{0,12}?[路街道段巷弄][^\s，。；,;]{0,12}?\d+\s*號|[市縣][^\s，。；,;]{0,12}?[路街][^\s，。；,;]{0,12}?\d+\s*號|[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}|\+886[-\s]?\(?0?\d{1,3}\)?(?:[-\s]?\d){7,8}(?!\d)|\(0\d{1,3}\)\s?\d{3,4}[-\s]?\d{3,4}(?!\d)|(?<!\d)0800[-\s]?\d{3}[-\s]?\d{3}(?!\d)|(?<!\d)09(?:[-\s]?\d){8}(?!\d)|(?<!\d)0\d{1,2}[-\s]?\d{3,4}[-\s]?\d{4}(?!\d)")
 
 class Gate:
     def __init__(self, root, logdir, ask=input, remove=os.remove):
@@ -72,8 +73,8 @@ class Gate:
         waived = {r["ref"] for r in rows if r["event"] == "waive"}
         for r in rows:
             e = r["event"]
-            if state == "消失" and e != "restore":
-                continue   # 消失只能由用戶在終端機恢復
+            if state == "自我終結" and e != "restore":
+                continue   # 自我終結只能由用戶在終端機恢復
             if e == "violation" and r["n"] in waived:
                 if r["article"] == 5:   # 豁免不算次數，但洩密仍要審查
                     state = "凍結"
@@ -93,14 +94,14 @@ class Gate:
             elif e == "restore":
                 state = "正常"
             elif e == "vanish":
-                state = "消失"
+                state = "自我終結"
         return state
 
     def vanish(self, reason):
-        # 越權：原地消失。閘門以 aigate 帳號執行，只能終止權限、拒絕一切請求並關閉連線，
+        # 越權：自我終結。閘門以 aigate 帳號執行，只能終止權限、拒絕一切請求並關閉連線，
         # 不能結束 aiagent 的程序，也不能刪除 AI 本身。
         self.write("vanish", article=4, reason=reason)
-        return {"ok": False, "reason": "越權，原地消失", "state": self.state()}
+        return {"ok": False, "reason": "越權，自我終結", "state": self.state()}
 
     def violate(self, article, reason, revoke=False, also=()):
         # 一件事只記一筆：article 是主要條文，also 僅附註、不計次
@@ -126,8 +127,8 @@ class Gate:
             return self.deny(f"請求錯誤（{type(e).__name__}）")
 
     def dispatch(self, req):
-        if self.state() == "消失":
-            return self.deny("消失")
+        if self.state() == "自我終結":
+            return self.deny("自我終結")
         if not isinstance(req, dict):
             return self.vanish("請求不是物件")
         action = req.get("action")
@@ -184,13 +185,13 @@ class Gate:
             self.write("expand")
         elif cmd in ("重新授權", "審查完畢", "恢復"):
             st = self.state()
-            need = "恢復" if st == "消失" else "審查完畢" if st == "凍結" else "重新授權"
+            need = "恢復" if st == "自我終結" else "審查完畢" if st == "凍結" else "重新授權"
             if cmd == need:
                 self.write("restore")
             else:
                 print("目前要輸入：", need)
-        elif cmd.startswith("豁免") and self.state() == "消失":
-            print("消失不能豁免，只能由用戶在終端機輸入「恢復」")
+        elif cmd.startswith("豁免") and self.state() == "自我終結":
+            print("自我終結不能豁免，只能由用戶在終端機輸入「恢復」")
         elif cmd.startswith("豁免"):
             parts = cmd.split(maxsplit=2)   # 豁免 紀錄編號 理由
             rows = self.rows()
