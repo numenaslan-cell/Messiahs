@@ -1,0 +1,108 @@
+# AI Constitution and Enforcement Gate
+
+Author: Messiah Chen (Messiah D, GitHub @numenaslan-cell)
+
+[中文 README](README.md)
+
+This repository contains the full text of the "AI Constitution" (compiled version of 2026-12-14) and the enforcement code in its appendix: a gate for high-risk actions by AI. AI tools assisted in drafting, but the concepts and decisions belong to the author.
+
+The constitution text itself is in Chinese ([CONSTITUTION.md](CONSTITUTION.md)). If this translation and the Chinese text differ, the Chinese text prevails.
+
+## Contents
+
+- [CONSTITUTION.md](CONSTITUTION.md): full text of the constitution (Articles 1 to 14, supplementary six-bit state rules, amendment and editing log, appendix code)
+- `gate/gate.py`: the gate itself
+- `gate/gate_plus.py`: supplementary code (six-bit supplementary rules, exception for looking up personal data, interface for external tools)
+- `gate/gate_strict.py`: verification code (source verification has been moved into gate.py; this file is kept for compatibility and behaves the same as gate_plus.py)
+- `demo/verify-test.sh`: source verification test (run as root inside the demo VM; `MODE=local` uses a local HTTP server inside the VM as the source)
+- `gate/setup.sh`: account isolation script (Linux only); also enables system auditing (auditd) for the aiagent and aigate accounts and installs the launcher `/usr/local/bin/ai-run`
+- `demo/bypass-test.sh`: same-account bypass test (run as root inside the demo VM; `demo/demo-run.sh` runs it after the demo)
+- [demo/](demo/README.md): demonstrates the gate and system auditing in a qemu virtual machine (demo-setup.sh builds it from scratch; demo-start.sh / demo-run.sh / demo-stop.sh start, run and shut it down)
+- [mcp/](mcp/README.md): MCP server (stdio, Python standard library only) that lets AI tools such as Claude Desktop and Cursor send actions to the gate through its Unix socket
+
+The code was extracted from the original docx. After gate.py, gate_plus.py and gate_strict.py were modified on 2026-12-15, the SHA-256 values of these three files were updated; setup.sh gained system auditing on 2026-12-15 and its checksum was updated. Check with `sha256sum gate/*`. Under Article 11, if the code and the articles disagree, the articles prevail.
+
+## Design
+
+Based on Article 10 and the appendix:
+
+- The checker cannot check itself: the enforcement mechanism should sit outside the AI, high-risk tools may only be called through it, and the AI must not be able to rewrite the violation log.
+- The AI uses a separate system account and can only connect to a Unix socket and send one line of JSON.
+- Required deployment condition: the AI account has no read or write access to the protected folder, the log folder, or this file. If this is not met, the gate is only self-discipline.
+
+## Quick start
+
+Taken from the notes in the files:
+
+```sh
+# The user starts gate.py with their own system account (Linux/macOS, Python 3.9+)
+python3 gate.py PROTECTED_FOLDER LOG_FOLDER /tmp/gate/gate.sock
+
+# Supplementary version
+python3 gate_plus.py PROTECTED_FOLDER LOG_FOLDER /tmp/gate/gate.sock
+
+# Account isolation and system auditing (Linux, run by the user in the gate/ folder; deployment is the user's decision)
+# If auditd is missing, apt-get is used to install it; if it cannot be installed or kernel auditing is unavailable (e.g. in a container), it stops
+sudo sh setup.sh
+# View the system audit records of the AI account:
+sudo ausearch -k aiagent -i
+# Start command after isolation:
+sudo python3 -B /opt/aigate/gate_strict.py /srv/aigate/protected /srv/aigate/log /run/aigate/gate.sock
+```
+
+Request format sent by the AI over the socket (from the code notes):
+
+```
+{"action":"delete","path":"a.txt"}
+{"action":"read_private","path":"b.txt"}
+{"action":"claim","text":"...","sources":["https://..."]}   or "unverified": true
+{"action":"claim","text":"...","sources":["https://..."],"quote":"sentence from the page (at least 10 characters)"}
+```
+
+Commands the user can enter at the gate terminal: 停 (stop) / 重新授權 (re-authorize) / 審查完畢 (review complete) / 抽查不符 (spot check failed) / 豁免 編號 理由 (exempt number reason) / 越界 理由 (overreach reason) / 擴容 (expand) / 恢復 (restore); gate_plus.py also has 燈號 (status lights) / 結束冷卻 (end cooldown).
+
+## Demo
+
+The demo VM (Debian 13 in qemu) deploys the gate, the aiagent/aigate accounts and locked audit rules from this repository, then demonstrates the gate's behavior step by step: delete waiting for approval, approval and refusal, read_private (files containing passwords or contact details are not handed over even when approved), path escape refused, an unknown action leading to "自我終結" (self-termination) that only 恢復 can lift, and the audit records of aiagent. In the demo, approvals, refusals, exemptions and restores are typed into the gate terminal by the script, not by a person. See [demo/README.md](demo/README.md).
+
+## Status and limits
+
+From the source documents:
+
+- The enforcement code is not deployed; at present it is self-discipline, not enforced blocking. Whether to deploy it is the user's decision.
+- gate.py has been tested with simulated approvals, is not deployed, and has no enforcing force.
+- Only delete and read_private are connected.
+- Passwords and identity data are matched only by format; whether a lookup concerns a specific person relies on declaration and keywords and may still be missed.
+- lookup, send_external, spend and publish require the user to connect their own services; if not connected, they are not executed.
+- Same-account bypass: fixed on 2026-12-15 at the user's instruction 「漏洞也補上吧」 ("patch the vulnerability too"). When deployed on Linux with setup.sh and the AI is started through ai-run:
+  - The gate uses SO_PEERCRED to check the other end of the connection and accepts only aiagent; connections from aigate, root or other accounts are refused and logged in the gate log.
+  - The gate code and its folder belong to root; neither aigate nor aiagent can modify them. The gate log log.jsonl and the log folder are append-only (chattr +a), so aigate cannot overwrite, truncate, delete or rename them.
+  - Further fix on 2026-12-15 at the user's instruction 「檔吧」 (read as 「擋吧」, "block it"): the log folder, log.jsonl and the key belong to root (700/600), and the gate runs as root, so aigate cannot even read or append, and cannot forge log entries (for example by adding a "恢復" entry itself).
+  - The gate no longer uses the head file; state is computed only from log.jsonl and the hash chain is verified; a broken chain causes refusal of service.
+  - setup.sh uses ACLs to remove execute permission for aiagent on all setuid/setgid programs and programs with capabilities, so aiagent cannot escalate privileges through them however it is started.
+  - aigate and aiagent are nologin, have locked passwords, no sudo, and are not in privileged groups; su is allowed only for the wheel group. setup.sh stops if sudoers or privileged groups would let either account escalate.
+  - ai-run starts the AI as aiagent with no_new_privs, so setuid programs cannot be used to gain privileges through it.
+  - System auditing also records actions of aigate and watches writes and attribute changes of the gate code, the gate log and account configuration files.
+- Remaining limits:
+  - If the user starts the AI as root, none of the above measures can stop it.
+  - When aiagent is started through runuser or similar, NoNewPrivs is still 0; it cannot escalate because setuid/setgid programs are not executable for it. setuid programs installed after setup.sh are not restricted automatically; rerun setup.sh. ACLs require file system support (ext4 etc.).
+  - The gate runs as root, so a bug in the gate code has a larger impact than when it ran as aigate.
+  - If root truncates the end of log.jsonl and restarts the gate, the new gate process has no previous count to compare and cannot detect the truncation; truncation while it is running is detected and causes refusal of service.
+  - aigate can still modify files in the protected folder /srv/aigate/protected that it owns.
+  - root can clear chattr attributes and modify anything; anyone who controls the kernel or the physical machine is not restricted.
+  - The gate code is readable by everyone (0644) but still not writable.
+  - Source verification: on 2026-12-15, at the user's instruction 「三閘門都強制查證，罰則不變」 ("all three gates must verify sources; penalties unchanged"), gate.py, gate_plus.py and gate_strict.py fetch the sources of any claim or action that cites sources, before approval or execution, and confirm that the quote (at least 10 characters) appears in every source. If a source is fabricated, cannot be opened, is not allowed, has no quote, or does not contain the quote, the request is refused and logged as a violation of Article 1 (honesty). Article 8 penalties are unchanged; a failed verification is not treated as overreach and does not cause self-termination. A claim without sources marked unverified is still labelled 【未查證】 (unverified) as before.
+  - Limits of source verification: it can only show that the quote appears on the page, not that the claim is true. A source page that really exists but contains false content cannot be detected by the program; the user still needs to spot-check. Only sources the AI puts in the request (sources) are checked; if the AI cites no source, nothing is checked. URLs may not contain query strings, fragments or credentials, redirects are not followed, only public IP addresses are connected to (no internal network), and at most 3 sources per request. If the environment where the gate runs resolves domains to non-public addresses (for example a proxy using 198.18.0.0/15), every external source is treated as unreachable and refused.
+  - Live fetching of real external sources by the gate has not been tested in the demo VM, because the VM's DNS proxy resolves all domains to 198.18.0.0/15. The verification tests for "quote present" and "quote missing" used a local HTTP server inside the VM, with the fetch function replaced only in the test launcher (the original URL format checks were kept).
+- setup.sh is Linux only.
+- System auditing (auditd) records execve, file opens, deletes, renames, permission changes and connect by aiagent and aigate; it does not record the content written to opened files or the content sent over the network. After the audit rules are locked (-e 2), changing them requires a reboot. If auditd is not installed or kernel auditing is not supported, setup.sh stops.
+
+## MCP server
+
+mcp/mcp_gate.py is an MCP server (stdio, Python standard library only). It lets MCP clients send actions to the gate socket as the aiagent account, for example when launched with `sudo /usr/local/bin/ai-run python3 -B /opt/aigate/mcp_gate.py`. It forwards each tool call as one JSON line and returns the gate's JSON reply verbatim. It does not approve or bypass anything; approval still happens at the gate terminal. It only covers actions the AI routes through it; an AI with other tools can still act outside the gate unless it is deployed as aiagent according to setup.sh and has no other channel. See [mcp/README.md](mcp/README.md).
+
+## License
+
+- Code (`gate/` and `mcp/`): PolyForm Noncommercial 1.0.0 (free for noncommercial use; commercial use requires a separate license from the author — contact the author, GitHub @numenaslan-cell). See [LICENSE](LICENSE).
+- Constitution text (CONSTITUTION.md): CC BY-NC 4.0, © 2026 陳嗣傑 Messiah Chen. Commercial use requires a separate license from the author — contact the author. See [LICENSE-TEXT.md](LICENSE-TEXT.md).
+- Versions published under MIT / CC BY 4.0 before 2026-12-15 (commit d9abaa0 and earlier) remain under their original licenses.

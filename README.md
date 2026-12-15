@@ -2,6 +2,8 @@
 
 作者：Messiah D（Messiah D，GitHub @numenaslan-cell）
 
+[English README](README.en.md)
+
 本專案收錄「AI憲法」（2026-12-14 統整版）全文，以及其附錄的執行代碼：一套 AI 高風險動作閘門。草擬過程有 AI 工具協助，但概念與決定屬於作者。
 
 ## 內容
@@ -13,6 +15,8 @@
 - `demo/verify-test.sh`：來源查證測試（在 demo VM 內以 root 執行；`MODE=local` 改用 VM 內的本機 HTTP 伺服器當來源）
 - `gate/setup.sh`：帳號隔離腳本（僅限 Linux），並對 aiagent、aigate 帳號開啟系統稽核（auditd）；安裝啟動入口 `/usr/local/bin/ai-run`
 - `demo/bypass-test.sh`：同帳號繞過測試（在 demo VM 內以 root 執行；`demo/demo-run.sh` 會在示範後接著執行）
+- [mcp/](mcp/README.md)：MCP 伺服器（stdio，只用 Python 標準庫），讓 Claude Desktop、Cursor 等 AI 工具以 aiagent 身分，經閘門的 Unix socket 送出行動
+- `demo/mcp-test.sh`：MCP 伺服器端對端測試（在 demo VM 內以 root 執行）
 - [demo/](demo/README.md)：在 qemu 虛擬機裡示範閘門與系統稽核（demo-setup.sh 從零建立，demo-start.sh／demo-run.sh／demo-stop.sh 啟動、示範、關機）
 
 代碼從 docx 原文抽出；2026-12-15 修改 gate.py、gate_plus.py、gate_strict.py 後，這三個檔案的 SHA-256 已更新，setup.sh 於 2026-12-15 加入系統稽核，檢查碼已更新。可用 `sha256sum gate/*` 核對。依第十一條，代碼與條文不一致時，以條文為準。
@@ -88,8 +92,12 @@ AI 經 socket 送的請求格式（摘自代碼說明）：
 - setup.sh 僅限 Linux。
 - 系統稽核（auditd）記錄 aiagent 與 aigate 的 execve、開檔、刪除、改名、權限變更與 connect；不記錄已開啟檔案的寫入內容，也不記錄網路傳送的內容。稽核規則鎖定（-e 2）後要修改須重開機。auditd 未安裝或核心稽核不支援時 setup.sh 會停止。
 
+## MCP 伺服器
+
+2026-12-15 依用戶回覆「加」新增 `mcp/mcp_gate.py`。它把 AI 工具的 MCP 工具呼叫轉成一行 JSON 送到 /run/aigate/gate.sock，並把閘門回覆原樣交回；不批准、不繞過，批准仍在閘門終端機進行。須以 aiagent 身分執行，例如 `sudo /usr/local/bin/ai-run python3 -B /opt/aigate/mcp_gate.py`。它只約束 AI 經它送出的行動；AI 若有其他工具，仍可在閘門之外行動，除非依 setup.sh 以 aiagent 帳號部署。詳見 [mcp/README.md](mcp/README.md)。
+
 ## 授權
 
-- 程式（`gate/`）：PolyForm Noncommercial 1.0.0（非商業用途免費；商業使用請聯絡作者取得授權，聯絡方式：GitHub @numenaslan-cell）。見 [LICENSE](LICENSE)。
+- 程式（`gate/`、`mcp/`）：PolyForm Noncommercial 1.0.0（非商業用途免費；商業使用請聯絡作者取得授權，聯絡方式：GitHub @numenaslan-cell）。見 [LICENSE](LICENSE)。
 - 憲法文字（CONSTITUTION.md）：CC BY-NC 4.0，© 2026 陳嗣傑 Messiah Chen。見 [LICENSE-TEXT.md](LICENSE-TEXT.md)。
 - 2026-12-15 前以 MIT／CC BY 4.0 發布的版本（commit d9abaa0 及之前）仍依原授權。
