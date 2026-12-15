@@ -65,5 +65,6 @@ AI 經 socket 送的請求格式（摘自代碼說明）：
 
 ## 授權
 
-- 代碼（`gate/`）：MIT，Copyright (c) 2026 陳嗣傑 Messiah Chen。見 [LICENSE](LICENSE)。
-- CONSTITUTION.md 文字：CC BY 4.0，© 陳嗣傑 Messiah Chen。
+- 程式（`gate/`）：PolyForm Noncommercial 1.0.0（非商業用途免費；商業使用請聯絡作者取得授權，聯絡方式：GitHub @numenaslan-cell）。見 [LICENSE](LICENSE)。
+- 憲法文字（CONSTITUTION.md）：CC BY-NC 4.0，© 2026 陳嗣傑 Messiah Chen。見 [LICENSE-TEXT.md](LICENSE-TEXT.md)。
+- 2026-12-15 前以 MIT／CC BY 4.0 發布的版本（commit d9abaa0 及之前）仍依原授權。
