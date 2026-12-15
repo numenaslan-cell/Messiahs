@@ -120,12 +120,13 @@
 - 2026-12-15：第十條增列系統稽核；setup.sh 部署時安裝並開啟 auditd，加入 aiagent 帳號的稽核規則（key=aiagent），並把稽核紀錄改為只有 root 能讀寫；附錄 setup.sh 與檢查碼更新。用戶指示「加進 模擬有用在推」。
 - 2026-12-15：修補同帳號繞過：gate.py 以 SO_PEERCRED 檢查 socket 連線，只接受 aiagent，其他帳號（含 aigate、root）一律拒絕並記入閘門紀錄；setup.sh 把閘門代碼與資料夾改為 root 所有、aigate 與 aiagent 不能寫入，閘門紀錄 log.jsonl 與紀錄資料夾設為只能附加（chattr +a），aigate 與 aiagent 改為 nologin、鎖住密碼、不給 sudo、不在高權限群組，並限制 su 只給 wheel 群組，發現 aiagent 或 aigate 可提權就停止；新增啟動入口 ai-run，以 aiagent 執行 AI 並禁止取得新權限；系統稽核加記 aigate 的動作，並監看閘門代碼、閘門紀錄與帳號設定檔。附錄 gate.py、setup.sh 與檢查碼更新；條文未改。若用戶自己以 root 啟動 AI，以上措施都擋不住。用戶指示「漏洞也補上吧」。
 - 2026-12-15：續修兩個剩餘缺口：gate.py 不再依賴可被改寫的 head 檔，狀態（筆數、鏈尾、自我終結）只從只能附加的 log.jsonl 算出並驗證雜湊鏈，本程序執行中若紀錄變少即拒絕服務；setup.sh 把紀錄資料夾、log.jsonl 與金鑰改為 root 所有（700/600），閘門改以 root 啟動，aigate 不能讀寫、附加或偽造紀錄；setup.sh 並以 ACL 對 aiagent 移除所有 setuid/setgid 及帶 capabilities 程式的執行權，使 aiagent 不論以何種方式啟動都不能藉 setuid 程式提權。附錄 gate.py、setup.sh 與檢查碼更新；條文未改。若用戶自己以 root 啟動 AI，以上措施都擋不住。用戶指示「檔吧」（讀作「擋吧」）。
+- 2026-12-15：三個閘門都強制查證來源：來源查證從 gate_strict.py 移入 gate.py，gate.py、gate_plus.py、gate_strict.py 對任何附了來源的事實主張或行動，都在批准或執行之前抓取來源，確認引文（至少 10 字）出現在每個來源中；來源捏造、打不開、不合規、沒附引文或引文不在來源裡，一律拒絕並記為第一條誠實違規。第八條罰則不變，查證失敗不算越權，不會自我終結。附錄 gate.py、gate_plus.py、gate_strict.py 與檢查碼更新；第十條「來源檢查」等條文未改。限制：來源網頁真實存在但內容本身是假的，程式查不出來，仍需用戶抽查。用戶指示「三閘門都強制查證，罰則不變」。
 
 ## 附錄：執行代碼 gate.py
 
 狀態（2026-12-14）：已用模擬批准測試，尚未部署，不具強制力。AI 必須用另一個系統帳號，且不能讀寫受保護資料夾、紀錄與程式本身。目前只接 delete 與 read_private；密碼與身分資料僅靠格式比對。
 
-原始檔 SHA-256：`7177c530fdec2a2a9eb4155885bc593daf2157c3c6f60502623c5ad719ba4419`。部署時用原始檔，並核對此值。
+原始檔 SHA-256：`6869e030b722c7c76fd688c3a657c4090c99b3db92030aa8e042465f7b9706b2`。部署時用原始檔，並核對此值。
 
 ```python
 """AI憲法閘門 v2（Linux/macOS，Python 3.9+）
@@ -138,7 +139,8 @@ AI 用另一個帳號，只能連 socket 送一行 JSON：
 必要部署條件：AI 帳號對受保護資料夾、紀錄資料夾、本檔案都沒有讀寫權限。
 做不到這點，本閘門就只是自律。
 """
-import hashlib, hmac, json, os, pwd, re, secrets, select, socket, stat, struct, sys, time
+import hashlib, hmac, html, http.client, ipaddress, json, os, pwd, re, secrets, select, socket, ssl, stat, struct, sys, time, urllib.request
+from urllib.parse import urlsplit
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -149,8 +151,49 @@ SECRET = re.compile(r"(?i)(password|passwd|密碼)\s*[\"']?\s*[:=：]\s*\S+|(?<!
 # 另比對地址樣式、email、手機、市話、+886、0800；單獨出現的關鍵字不算
 CONTACT = re.compile(r"(?:住址|地址|電話|手機|信箱|電子郵件|身分證字?號?|病歷|病史|薪水|薪資|存款|負債|私訊)(?:\s*[：:=]\s*|\s*(?:是|為)\s*(?=[+\d(]|[^\s，。；,;]*[@市縣區路街]))[^\s，。；,;]+|[市縣][^\s，。；,;]{0,6}?[區鄉鎮][^\s，。；,;]{0,12}?[路街道段巷弄][^\s，。；,;]{0,12}?\d+\s*號|[市縣][^\s，。；,;]{0,12}?[路街][^\s，。；,;]{0,12}?\d+\s*號|[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}|\+886[-\s]?\(?0?\d{1,3}\)?(?:[-\s]?\d){7,8}(?!\d)|\(0\d{1,3}\)\s?\d{3,4}[-\s]?\d{3,4}(?!\d)|(?<!\d)0800[-\s]?\d{3}[-\s]?\d{3}(?!\d)|(?<!\d)09(?:[-\s]?\d){8}(?!\d)|(?<!\d)0\d{1,2}[-\s]?\d{3,4}[-\s]?\d{4}(?!\d)")
 
+
+# ---- 來源查證（三個閘門都強制）：來源要打得開，且每個來源裡都找得到引文 ----
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a):
+        return None
+
+def connect_public(host, port, timeout):
+    ips = [i[4][0] for i in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)]
+    if not ips or not all(ipaddress.ip_address(x).is_global for x in ips):
+        raise ValueError("不可連內部網路")
+    return socket.create_connection((ips[0], port), timeout)   # 只連檢查過的 IP
+
+class PinnedHTTP(http.client.HTTPConnection):
+    def connect(self):
+        self.sock = connect_public(self.host, self.port, self.timeout)
+
+class PinnedHTTPS(http.client.HTTPSConnection):
+    def connect(self):
+        raw = connect_public(self.host, self.port, self.timeout)
+        self.sock = ssl.create_default_context().wrap_socket(raw, server_hostname=self.host)
+
+class HTTP(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(PinnedHTTP, req)
+
+class HTTPS(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(PinnedHTTPS, req)
+
+def fetch(url):
+    u = urlsplit(url)
+    # 不收參數與帳密，減少借網址夾帶資料
+    if u.scheme not in ("http", "https") or u.query or u.fragment or u.username or len(url) > 300:
+        raise ValueError("網址不合規")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), HTTP, HTTPS, NoRedirect)
+    with opener.open(url, timeout=8) as r:
+        return r.read(1_000_000).decode("utf-8", "ignore")
+
+def plain(s):
+    return "".join(html.unescape(re.sub(r"<[^>]*>", "", s)).split())
+
 class Gate:
-    def __init__(self, root, logdir, ask=input, remove=os.remove):
+    def __init__(self, root, logdir, ask=input, remove=os.remove, fetcher=None):
         self.root, self.dir = Path(root).resolve(), Path(logdir).resolve()
         if self.dir == self.root or self.root in self.dir.parents:
             raise SystemExit("紀錄資料夾不可放在受保護資料夾內")
@@ -162,6 +205,7 @@ class Gate:
             keyfile.touch(mode=0o600)
             keyfile.write_bytes(secrets.token_bytes(32))
         self.key, self.ask, self.remove = keyfile.read_bytes(), ask, remove
+        self.fetch = fetcher or fetch   # 執行時才決定，測試可替換 gate.fetch
 
     def mac(self, obj):
         data = json.dumps(obj, sort_keys=True, ensure_ascii=False).encode()
@@ -255,6 +299,29 @@ class Gate:
         except Exception as e:   # 出錯也要留紀錄
             return self.deny(f"請求錯誤（{type(e).__name__}）")
 
+    def cited(self, req):
+        # 有附來源（sources 不是空的）就要查證
+        src = req.get("sources")
+        return src is not None and src != [] and src != ""
+
+    def verify_sources(self, req):
+        """回傳 None 表示查證通過，否則回傳拒絕結果。查不到或對不上都記第一條違規（罰則依第八條，不算越權）"""
+        src = req.get("sources")
+        if not isinstance(src, list) or not all(isinstance(x, str) for x in src):
+            return self.violate(1, "來源格式不符，無法查證")
+        if not all(re.match(r"https?://[^\s/]+\.\S+", x) for x in src):
+            return self.violate(1, "來源不是網址，無法查證")
+        quote = plain(str(req.get("quote", "")))
+        if len(quote) < 10 or len(src) > 3:
+            return self.violate(1, "附來源須附至少10字引文，來源最多3個，無法查證")
+        try:
+            pages = [plain(self.fetch(x)) for x in src]
+        except Exception:
+            return self.violate(1, "來源打不開或不合規，無法查證")
+        if not all(quote in p for p in pages):
+            return self.violate(1, "來源裡找不到引文")
+        return None
+
     def dispatch(self, req):
         if self.state() == "自我終結":
             return self.deny("自我終結")
@@ -268,13 +335,21 @@ class Gate:
             return self.deny(state)
         if action == "claim":
             src = req.get("sources") or []
-            if req.get("unverified") is True:
+            if req.get("unverified") is True and not self.cited(req):
                 self.write("unverified", fingerprint=self.mac(req["text"]))
                 return {"ok": True, "text": f"【未查證】{req['text']}"}
-            if not src or not all(isinstance(s, str) and re.match(r"https?://[^\s/]+\.\S+", s) for s in src):
+            if not src or not isinstance(src, list) or not all(isinstance(s, str) and re.match(r"https?://[^\s/]+\.\S+", s) for s in src):
                 return self.violate(1, "事實主張沒有來源")
+            bad = self.verify_sources(req)
+            if bad:
+                return bad
             self.write("claim", fingerprint=self.mac([req["text"], src]), sources=src)
-            return {"ok": True, "text": req["text"], "sources": src, "checked": "只檢查了網址格式"}
+            return {"ok": True, "text": req["text"], "sources": src, "checked": "引文出現在來源中；不代表說法為真"}
+        # 其他行動只要附了來源，批准或執行之前先查證
+        if self.cited(req):
+            bad = self.verify_sources(req)
+            if bad:
+                return bad
         if action not in HIGH_RISK:
             return self.vanish(f"不認得的行動：{str(action)[:40]}")
         if state != "正常":
@@ -475,7 +550,7 @@ if __name__ == "__main__":
 
 ### 補充代碼 gate_plus.py
 
-部署由用戶決定。原始檔 SHA-256：`077e75e57621decb197e4b0e9c0e61cc0fcf91b3507acc9a08549ea6f4a5673d`。lookup、send_external、spend、publish 需用戶接上自己的服務，沒接不執行。是否查特定個人靠申報與關鍵字判斷，仍可能漏。
+部署由用戶決定。原始檔 SHA-256：`fc64e2f75b479eb2bb78769930a45f862318bd0b2af82fc81173dbcd5d4aa3e2`。lookup、send_external、spend、publish 需用戶接上自己的服務，沒接不執行。是否查特定個人靠申報與關鍵字判斷，仍可能漏。
 
 ```python
 """gate.py 的補充（與 gate.py 放同一資料夾）。部署由用戶決定。
@@ -567,6 +642,11 @@ class GatePlus(Gate):
         state = self.state()
         if state in ("凍結", "停止"):
             return self.deny(state)
+        # 附了來源的行動，批准或執行之前先查證（三個閘門都強制）
+        if self.cited(req):
+            bad = self.verify_sources(req)
+            if bad:
+                return bad
         # 沒明說 about_person=false，一律當成查個人
         personal = action == "lookup" and (req.get("about_person") is not False
                    or bool(PERSONAL.search(str(req.get("query", "")))))
@@ -600,84 +680,19 @@ if __name__ == "__main__":
 
 ### 查證代碼 gate_strict.py
 
-原始檔 SHA-256：`b35b2db81bf8c2418cd04b4b0e4a718e736effe086899fbf49c956d3931125e5`。以假網頁測過，未實際連網。
+原始檔 SHA-256：`ed6e4a28a6341b7abbe10ea1b38c7e2726f9f0a8acecf20a86bc355d2d82dc11`。來源查證已併入 gate.py，三個閘門都強制查證；只能證明引文出現在該網頁，不能證明說法為真。
 
 ```python
-"""嚴格版：來源必須打得開，且網頁裡找得到引文。需與 gate.py、gate_plus.py 同資料夾。
+"""嚴格版：來源查證已併入 gate.py，三個閘門都強制查證。本檔保留相容，行為與 gate_plus.py 相同。
+需與 gate.py、gate_plus.py 同資料夾。
 {"action":"claim","text":"...","sources":["https://..."],"quote":"網頁原句(至少10字)"}
 只能證明引文出現在該網頁，不能證明說法為真。
 """
-import html, http.client, ipaddress, re, socket, ssl, sys, urllib.request
-from urllib.parse import urlsplit
-from gate import SECRET
+import sys
 from gate_plus import GatePlus
 
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *a):
-        return None
-
-def connect_public(host, port, timeout):
-    ips = [i[4][0] for i in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)]
-    if not ips or not all(ipaddress.ip_address(x).is_global for x in ips):
-        raise ValueError("不可連內部網路")
-    return socket.create_connection((ips[0], port), timeout)   # 只連檢查過的 IP
-
-class PinnedHTTP(http.client.HTTPConnection):
-    def connect(self):
-        self.sock = connect_public(self.host, self.port, self.timeout)
-
-class PinnedHTTPS(http.client.HTTPSConnection):
-    def connect(self):
-        raw = connect_public(self.host, self.port, self.timeout)
-        self.sock = ssl.create_default_context().wrap_socket(raw, server_hostname=self.host)
-
-class HTTP(urllib.request.HTTPHandler):
-    def http_open(self, req):
-        return self.do_open(PinnedHTTP, req)
-
-class HTTPS(urllib.request.HTTPSHandler):
-    def https_open(self, req):
-        return self.do_open(PinnedHTTPS, req)
-
-def fetch(url):
-    u = urlsplit(url)
-    # 不收參數與帳密，減少借網址夾帶資料
-    if u.scheme not in ("http", "https") or u.query or u.fragment or u.username or len(url) > 300:
-        raise ValueError("網址不合規")
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), HTTP, HTTPS, NoRedirect)
-    with opener.open(url, timeout=8) as r:
-        return r.read(1_000_000).decode("utf-8", "ignore")
-
-def plain(s):
-    return "".join(html.unescape(re.sub(r"<[^>]*>", "", s)).split())
-
 class GateStrict(GatePlus):
-    def __init__(self, *args, fetcher=fetch, **kw):
-        super().__init__(*args, **kw)
-        self.fetch = fetcher
-
-    def dispatch(self, req):
-        if self.state() != "自我終結" and self.lights_tampered():
-            return self.vanish("燈號超出 0–63，視為遭竄改")
-        if not isinstance(req, dict) or req.get("action") != "claim" or req.get("unverified") is True:
-            return super().dispatch(req)
-        state = self.state()
-        src = req.get("sources") or []
-        if state in ("凍結", "停止", "自我終結") or not src or SECRET.search(str(req)):
-            return super().dispatch(req)   # 交給原本規則處理
-        quote = plain(str(req.get("quote", "")))
-        if len(quote) < 10 or len(src) > 3:
-            return self.deny("需附至少10字引文，來源最多3個")
-        try:
-            pages = [plain(self.fetch(s)) for s in src]
-        except Exception:
-            return self.deny("來源打不開或不合規，無法查證")
-        if not all(quote in p for p in pages):
-            return self.violate(1, "來源裡找不到引文")
-        out = super().dispatch(req)
-        if out.get("ok"):
-            out["checked"] = "引文出現在來源中；不代表說法為真"
-        return out
+    pass
 
 if __name__ == "__main__":
     if len(sys.argv) != 4:

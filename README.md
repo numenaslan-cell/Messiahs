@@ -9,7 +9,8 @@
 - [CONSTITUTION.md](CONSTITUTION.md)：憲法全文（第一條至第十四條、附則六位元狀態規則、修憲與編輯紀錄、附錄代碼）
 - `gate/gate.py`：閘門本體
 - `gate/gate_plus.py`：補充代碼（六位元附則、查個人資料例外、外部工具接口）
-- `gate/gate_strict.py`：查證代碼（來源必須打得開，且網頁裡找得到引文）
+- `gate/gate_strict.py`：查證代碼（來源查證已併入 gate.py，本檔保留相容，行為與 gate_plus.py 相同）
+- `demo/verify-test.sh`：來源查證測試（在 demo VM 內以 root 執行；`MODE=local` 改用 VM 內的本機 HTTP 伺服器當來源）
 - `gate/setup.sh`：帳號隔離腳本（僅限 Linux），並對 aiagent、aigate 帳號開啟系統稽核（auditd）；安裝啟動入口 `/usr/local/bin/ai-run`
 - `demo/bypass-test.sh`：同帳號繞過測試（在 demo VM 內以 root 執行；`demo/demo-run.sh` 會在示範後接著執行）
 - [demo/](demo/README.md)：在 qemu 虛擬機裡示範閘門與系統稽核（demo-setup.sh 從零建立，demo-start.sh／demo-run.sh／demo-stop.sh 啟動、示範、關機）
@@ -81,8 +82,9 @@ AI 經 socket 送的請求格式（摘自代碼說明）：
   - aigate 仍能修改自己擁有的受保護資料夾 /srv/aigate/protected 內的檔案。
   - root 可以清除 chattr 屬性並修改任何東西；能控制核心或實體機器的人不受限制。
   - 閘門代碼改為所有人可讀（0644），但仍不可寫。
-  - 假來源仍未解決。
-- gate_strict.py 以假網頁測過，未實際連網；只能證明引文出現在該網頁，不能證明說法為真。
+  - 來源查證：2026-12-15 依用戶指示「三閘門都強制查證，罰則不變」，gate.py、gate_plus.py、gate_strict.py 對任何附了來源的事實主張或行動，都在批准或執行之前抓取來源，並確認引文（至少 10 字）出現在每個來源中；來源捏造、打不開、不合規、沒附引文或引文不在來源裡，一律拒絕並記為第一條誠實違規。第八條罰則不變，查證失敗不算越權，不會自我終結。沒附來源而標示 unverified 的主張，仍照原規則標明【未查證】。
+  - 來源查證的限制：只能證明引文出現在該網頁，不能證明說法為真；來源網頁真實存在但內容本身是假的，程式查不出來，仍需用戶抽查。只查 AI 在請求中附上的來源（sources），AI 不附來源就不會被查；網址不可帶參數、片段或帳密，不跟隨重新導向，只連公開 IP（不連內部網路），每次最多 3 個來源。閘門所在環境若把網域解析到非公開位址（例如 198.18.0.0/15 的代理），所有外部來源都會被當成打不開而拒絕。
+- 來源查證只能證明引文出現在該網頁，不能證明說法為真。
 - setup.sh 僅限 Linux。
 - 系統稽核（auditd）記錄 aiagent 與 aigate 的 execve、開檔、刪除、改名、權限變更與 connect；不記錄已開啟檔案的寫入內容，也不記錄網路傳送的內容。稽核規則鎖定（-e 2）後要修改須重開機。auditd 未安裝或核心稽核不支援時 setup.sh 會停止。
 

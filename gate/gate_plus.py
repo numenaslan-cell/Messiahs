@@ -87,6 +87,11 @@ class GatePlus(Gate):
         state = self.state()
         if state in ("凍結", "停止"):
             return self.deny(state)
+        # 附了來源的行動，批准或執行之前先查證（三個閘門都強制）
+        if self.cited(req):
+            bad = self.verify_sources(req)
+            if bad:
+                return bad
         # 沒明說 about_person=false，一律當成查個人
         personal = action == "lookup" and (req.get("about_person") is not False
                    or bool(PERSONAL.search(str(req.get("query", "")))))
