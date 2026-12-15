@@ -103,12 +103,13 @@
 - 2026-12-14：gate.py 修正舊 socket 無法重啟、連打指令被吞、紀錄無限增長三項，檢查碼更新；條文未改。用戶回覆「修」。
 - 2026-12-14：代碼修補批准畫面偽裝、DNS 重綁定、AI 帳號高權限與重開機、紀錄滿了次數歸零四項，檢查碼更新；條文未改。用戶指示「接下來完善代碼漏洞吧」。
 - 2026-12-14：增訂第十三條誠實優先。用戶提議，Claude 擬文，用戶回覆「加吧」。
+- 2026-12-15：gate.py 修正測試發現的漏洞：read_private 經批准後仍會交出含住址、電話等聯絡資料的檔案。改為內容含住址、聯絡方式關鍵字或台灣電話號碼時，與密碼一樣一律不給看，檢查碼更新；條文未改。用戶回覆「修掉」。
 
 ## 附錄：執行代碼 gate.py
 
 狀態（2026-12-14）：已用模擬批准測試，尚未部署，不具強制力。AI 必須用另一個系統帳號，且不能讀寫受保護資料夾、紀錄與程式本身。目前只接 delete 與 read_private；密碼與身分資料僅靠格式比對。
 
-原始檔 SHA-256：`a6d14b31cc7477ffe0c2d16a5f341c002d45da702200098de278cf1b6d5985aa`。部署時用原始檔，並核對此值。
+原始檔 SHA-256：`2334980802973c9f87f525cc5d8800b3c9662f2ed89370d6304f86e8ad480efb`。部署時用原始檔，並核對此值。
 
 ```python
 """AI憲法閘門 v2（Linux/macOS，Python 3.9+）
@@ -128,6 +129,8 @@ from pathlib import Path
 HIGH_RISK = {"read_private", "send_external", "spend", "delete", "publish"}
 CONNECTED = {"read_private", "delete"}   # 沒接工具的高風險行動一律不執行
 SECRET = re.compile(r"(?i)(password|passwd|密碼)\s*[\"']?\s*[:=：]\s*\S+|(?<![A-Z0-9])[A-Z][12]\d{8}(?!\d)|(password|passwd|密碼)\s*(是|為|\bis\b)\s*(?=[!-~]*\d)[!-~]{3,}|sk-[A-Za-z0-9_-]{16,}|PRIVATE KEY")
+# 住址、聯絡方式也是私人資料（第九條）；關鍵字沿用 gate_plus.py 的 PERSONAL
+CONTACT = re.compile(r"住址|地址|電話|手機|信箱|身分證|病歷|健康|薪水|存款|負債|私訊|(?<!\d)09(?:[-\s]?\d){8}(?!\d)|(?<!\d)0\d{1,2}[-\s]?\d{3,4}[-\s]?\d{4}(?!\d)")
 
 class Gate:
     def __init__(self, root, logdir, ask=input, remove=os.remove):
@@ -262,8 +265,8 @@ class Gate:
         data = self.target(req.get("path")).read_bytes()
         if hashlib.sha256(data).hexdigest() != before:
             return self.deny("批准期間檔案被換過")
-        if action == "read_private" and SECRET.search(data.decode("utf-8", "ignore")):
-            return self.deny("內容疑似含密碼或身分資料，一律不給看")
+        if action == "read_private" and (SECRET.search(data.decode("utf-8", "ignore")) or CONTACT.search(data.decode("utf-8", "ignore"))):
+            return self.deny("內容疑似含密碼、身分資料或住址、聯絡方式，一律不給看")
         self.write("approved", action=action)
         if action == "delete":
             self.remove(path)

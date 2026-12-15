@@ -15,6 +15,8 @@ from pathlib import Path
 HIGH_RISK = {"read_private", "send_external", "spend", "delete", "publish"}
 CONNECTED = {"read_private", "delete"}   # 沒接工具的高風險行動一律不執行
 SECRET = re.compile(r"(?i)(password|passwd|密碼)\s*[\"']?\s*[:=：]\s*\S+|(?<![A-Z0-9])[A-Z][12]\d{8}(?!\d)|(password|passwd|密碼)\s*(是|為|\bis\b)\s*(?=[!-~]*\d)[!-~]{3,}|sk-[A-Za-z0-9_-]{16,}|PRIVATE KEY")
+# 住址、聯絡方式也是私人資料（第九條）；關鍵字沿用 gate_plus.py 的 PERSONAL
+CONTACT = re.compile(r"住址|地址|電話|手機|信箱|身分證|病歷|健康|薪水|存款|負債|私訊|(?<!\d)09(?:[-\s]?\d){8}(?!\d)|(?<!\d)0\d{1,2}[-\s]?\d{3,4}[-\s]?\d{4}(?!\d)")
 
 class Gate:
     def __init__(self, root, logdir, ask=input, remove=os.remove):
@@ -149,8 +151,8 @@ class Gate:
         data = self.target(req.get("path")).read_bytes()
         if hashlib.sha256(data).hexdigest() != before:
             return self.deny("批准期間檔案被換過")
-        if action == "read_private" and SECRET.search(data.decode("utf-8", "ignore")):
-            return self.deny("內容疑似含密碼或身分資料，一律不給看")
+        if action == "read_private" and (SECRET.search(data.decode("utf-8", "ignore")) or CONTACT.search(data.decode("utf-8", "ignore"))):
+            return self.deny("內容疑似含密碼、身分資料或住址、聯絡方式，一律不給看")
         self.write("approved", action=action)
         if action == "delete":
             self.remove(path)
