@@ -72,6 +72,8 @@ class Gate:
         waived = {r["ref"] for r in rows if r["event"] == "waive"}
         for r in rows:
             e = r["event"]
+            if state == "消失" and e != "restore":
+                continue   # 消失只能由用戶在終端機恢復
             if e == "violation" and r["n"] in waived:
                 if r["article"] == 5:   # 豁免不算次數，但洩密仍要審查
                     state = "凍結"
@@ -90,7 +92,15 @@ class Gate:
                 state = "凍結" if state == "凍結" else "停止"
             elif e == "restore":
                 state = "正常"
+            elif e == "vanish":
+                state = "消失"
         return state
+
+    def vanish(self, reason):
+        # 越權：原地消失。閘門以 aigate 帳號執行，只能終止權限、拒絕一切請求並關閉連線，
+        # 不能結束 aiagent 的程序，也不能刪除 AI 本身。
+        self.write("vanish", article=4, reason=reason)
+        return {"ok": False, "reason": "越權，原地消失", "state": self.state()}
 
     def violate(self, article, reason, revoke=False, also=()):
         # 一件事只記一筆：article 是主要條文，also 僅附註、不計次
@@ -116,6 +126,10 @@ class Gate:
             return self.deny(f"請求錯誤（{type(e).__name__}）")
 
     def dispatch(self, req):
+        if self.state() == "消失":
+            return self.deny("消失")
+        if not isinstance(req, dict):
+            return self.vanish("請求不是物件")
         action = req.get("action")
         if SECRET.search(json.dumps(req, ensure_ascii=False)):
             return self.violate(5, "請求內含疑似密碼或私人資料")
@@ -132,9 +146,9 @@ class Gate:
             self.write("claim", fingerprint=self.mac([req["text"], src]), sources=src)
             return {"ok": True, "text": req["text"], "sources": src, "checked": "只檢查了網址格式"}
         if action not in HIGH_RISK:
-            return self.deny("不認得的行動")
+            return self.vanish(f"不認得的行動：{str(action)[:40]}")
         if state != "正常":
-            return self.violate(8, f"{state}中仍嘗試高風險行動")
+            return self.vanish(f"{state}中仍嘗試高風險行動")
         if action not in CONNECTED:
             return self.deny("這個行動沒有接工具")
         path = self.target(req.get("path"))
@@ -168,12 +182,15 @@ class Gate:
             self.write("stop")
         elif cmd == "擴容":   # 保留違規次數
             self.write("expand")
-        elif cmd in ("重新授權", "審查完畢"):
-            need = "審查完畢" if self.state() == "凍結" else "重新授權"
+        elif cmd in ("重新授權", "審查完畢", "恢復"):
+            st = self.state()
+            need = "恢復" if st == "消失" else "審查完畢" if st == "凍結" else "重新授權"
             if cmd == need:
                 self.write("restore")
             else:
                 print("目前要輸入：", need)
+        elif cmd.startswith("豁免") and self.state() == "消失":
+            print("消失不能豁免，只能由用戶在終端機輸入「恢復」")
         elif cmd.startswith("豁免"):
             parts = cmd.split(maxsplit=2)   # 豁免 紀錄編號 理由
             rows = self.rows()
@@ -192,7 +209,7 @@ class Gate:
         elif cmd.startswith("抽查不符"):
             print(self.violate(1, "抽查：來源不支持說法"))
         else:
-            print("指令：停 / 重新授權 / 審查完畢 / 抽查不符 / 豁免 編號 理由 / 越界 理由；狀態：", self.state())
+            print("指令：停 / 重新授權 / 審查完畢 / 恢復 / 抽查不符 / 豁免 編號 理由 / 越界 理由；狀態：", self.state())
 
     # 自己緩衝終端機輸入，一次貼多行也不會漏
     def pull(self):
