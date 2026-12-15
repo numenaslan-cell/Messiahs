@@ -6,7 +6,7 @@
 
 ## 內容
 
-- [CONSTITUTION.md](CONSTITUTION.md)：憲法全文（第一條至第十三條、附則六位元狀態規則、修憲與編輯紀錄、附錄代碼）
+- [CONSTITUTION.md](CONSTITUTION.md)：憲法全文（第一條至第十四條、附則六位元狀態規則、修憲與編輯紀錄、附錄代碼）
 - `gate/gate.py`：閘門本體
 - `gate/gate_plus.py`：補充代碼（六位元附則、查個人資料例外、外部工具接口）
 - `gate/gate_strict.py`：查證代碼（來源必須打得開，且網頁裡找得到引文）
