@@ -11,6 +11,7 @@
 - `gate/gate_plus.py`：補充代碼（六位元附則、查個人資料例外、外部工具接口）
 - `gate/gate_strict.py`：查證代碼（來源必須打得開，且網頁裡找得到引文）
 - `gate/setup.sh`：帳號隔離腳本（僅限 Linux），並對 aiagent 帳號開啟系統稽核（auditd）
+- [demo/](demo/README.md)：在 qemu 虛擬機裡示範閘門與系統稽核（demo-setup.sh 從零建立，demo-start.sh／demo-run.sh／demo-stop.sh 啟動、示範、關機）
 
 代碼從 docx 原文抽出；2026-12-15 修改 gate.py、gate_plus.py、gate_strict.py 後，這三個檔案的 SHA-256 已更新，setup.sh 於 2026-12-15 加入系統稽核，檢查碼已更新。可用 `sha256sum gate/*` 核對。依第十一條，代碼與條文不一致時，以條文為準。
 
