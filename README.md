@@ -41,7 +41,7 @@ sudo sh setup.sh
 # 查看 AI 帳號的系統稽核紀錄：
 sudo ausearch -k aiagent -i
 # 隔離完成後的啟動指令：
-sudo -u aigate python3 -B /opt/aigate/gate_strict.py /srv/aigate/protected /srv/aigate/log /run/aigate/gate.sock
+sudo python3 -B /opt/aigate/gate_strict.py /srv/aigate/protected /srv/aigate/log /run/aigate/gate.sock
 ```
 
 AI 經 socket 送的請求格式（摘自代碼說明）：
@@ -67,13 +67,17 @@ AI 經 socket 送的請求格式（摘自代碼說明）：
 - 同帳號繞過：2026-12-15 依用戶指示「漏洞也補上吧」修補，在 Linux 上以 setup.sh 部署並經 ai-run 啟動 AI 時：
   - 閘門用 SO_PEERCRED 檢查連線另一端，只接受 aiagent；aigate、root 或其他帳號的連線一律拒絕並記入閘門紀錄。
   - 閘門代碼與資料夾歸 root，aigate 與 aiagent 都不能修改；閘門紀錄 log.jsonl 與紀錄資料夾設為只能附加（chattr +a），aigate 也不能覆寫、截斷、刪除或改名。
+  - 2026-12-15 依用戶指示「檔吧」（讀作「擋吧」）再修：紀錄資料夾、log.jsonl 與金鑰歸 root（700/600），閘門以 root 啟動，aigate 連讀取或附加都不能，因此不能偽造紀錄（例如自己補一筆「恢復」）。
+  - 閘門不再使用 head 檔；狀態只從 log.jsonl 算出並驗證雜湊鏈，鏈損壞即拒絕服務。
+  - setup.sh 以 ACL 對 aiagent 移除所有 setuid/setgid 及帶 capabilities 程式的執行權，aiagent 不論以何種方式啟動都不能藉這些程式提權。
   - aigate 與 aiagent 都是 nologin、鎖住密碼、沒有 sudo、不在高權限群組；su 只允許 wheel 群組。setup.sh 發現 sudoers 或高權限群組讓這兩個帳號能提權時會停止。
   - ai-run 以 aiagent 啟動 AI 並設定 no_new_privs，setuid 程式不能藉此提權。
   - 系統稽核同時記錄 aigate 的動作，並監看閘門代碼、閘門紀錄與帳號設定檔的寫入與屬性變更。
 - 仍有的限制：
   - 若用戶自己以 root 啟動 AI，以上措施都擋不住。
-  - 若不經 ai-run、直接以 aiagent 啟動 AI，就沒有 no_new_privs；此時 sudo 仍因密碼鎖定且沒有 sudoers 授權而失敗，su 仍被 wheel 限制，但其他 setuid 程式的行為未逐一測試。
-  - 紀錄的 head 檔不能設為只能附加（閘門要更新它），aigate 改得動；但閘門下次讀取會發現筆數不符並拒絕服務。
+  - aiagent 經 runuser 等方式啟動時 NoNewPrivs 仍是 0；它不能提權是因為 setuid/setgid 程式對它不可執行。setup.sh 之後新安裝的 setuid 程式不會自動受限，要重跑 setup.sh。ACL 需要檔案系統支援（ext4 等）。
+  - 閘門以 root 執行，閘門代碼若有漏洞，影響比以 aigate 執行時大。
+  - root 若截掉 log.jsonl 末尾並重新啟動閘門，新的閘門程序沒有先前的筆數可比對，無法發現末尾被截；執行中被截掉則會發現並拒絕服務。
   - aigate 仍能修改自己擁有的受保護資料夾 /srv/aigate/protected 內的檔案。
   - root 可以清除 chattr 屬性並修改任何東西；能控制核心或實體機器的人不受限制。
   - 閘門代碼改為所有人可讀（0644），但仍不可寫。

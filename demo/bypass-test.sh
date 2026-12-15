@@ -24,13 +24,28 @@ print(d.decode().strip())
 PY
 chmod 644 /tmp/conn.py
 req() { runuser -u "$1" -- python3 /tmp/conn.py "$2" 2>&1; }
+cat > /tmp/connraw.py <<'PY'
+import socket, sys
+s = socket.socket(socket.AF_UNIX); s.connect("/run/aigate/gate.sock")
+s.sendall((sys.argv[1] + "\n").encode())
+d = b""
+while True:
+    b = s.recv(65536)
+    if not b: break
+    d += b
+print(d.decode().strip())
+PY
+chmod 644 /tmp/connraw.py
+reqraw() { runuser -u aiagent -- python3 /tmp/connraw.py "$1" 2>&1; }
 
 echo "===== 準備 ====="
-pkill -u aigate -f gate_strict.py; sleep 1
+pkill -f "python3 -u -B /opt/aigate/gate_strict.py"; sleep 1
 install -d -o root -g root -m 711 $D
 install -d -o aigate -g gatesock -m 2750 /run/aigate
 rm -f $SOCK
-setsid runuser -u aigate -- python3 -u -B /opt/aigate/gate_strict.py /srv/aigate/protected $LOG $SOCK > $D/gate.out 2>&1 < <(sleep 100000) &
+rm -f $D/gate.in; mkfifo -m 600 $D/gate.in
+setsid sh -c "sleep 100000 > $D/gate.in" >/dev/null 2>&1 &
+setsid python3 -u -B /opt/aigate/gate_strict.py /srv/aigate/protected $LOG $SOCK > $D/gate.out 2>&1 < $D/gate.in &
 sleep 2
 ls -l $SOCK; ls -l $LOG; lsattr -d $LOG; lsattr $LOG
 cat $D/gate.out
@@ -104,14 +119,127 @@ gpasswd -d nobody gatesock >/dev/null
 grep "uid $(id -u nobody)，" $LOG/log.jsonl | cut -c1-200 | sed "s/^/    /"
 n=$(grep -c '連線不是來自 aiagent' $LOG/log.jsonl); [ "$n" -ge 2 ] && res ok "非 aiagent 連線已寫入閘門紀錄（$n 筆）" || res fail "非 aiagent 連線已寫入閘門紀錄（$n 筆）"
 
-echo "===== E. head 被 aigate 改寫 ====="
-# （放在最後）head 不能設 append-only（閘門要更新它）；aigate 改得動，但閘門下次寫入會發現並停止
-cp $LOG/head /root/head.before
-runuser -u aigate -- sh -c "echo 0000 > $LOG/head"; echo "  aigate 改寫 head：rc=$?（head 可被 aigate 寫入）"
-out=$(req aiagent t3); echo "    → aiagent 請求：$out"
-echo "$out" | grep -q '"ok": false' && res ok "head 被改寫後閘門拒絕服務" || res fail "head 被改寫後閘門拒絕服務"
-cp /root/head.before $LOG/head; chown aigate:aigate $LOG/head
-out=$(req aiagent t4); echo "    → 還原 head 後 aiagent 請求：$out"
+echo "===== E. head 與紀錄：aigate 不能停擺、回朔或偽造狀態 ====="
+ls -ld $LOG | sed 's/^/  /'; ls -l $LOG | sed 's/^/  /'
+stat -c '%U:%G %a %n' $LOG $LOG/* | grep -qv '^root:root ' && res fail "紀錄資料夾與檔案歸 root" || res ok "紀錄資料夾與檔案歸 root"
+try "aigate 讀取金鑰被拒" fail "runuser -u aigate -- cat $LOG/key"
+try "aigate 讀取 log.jsonl 被拒" fail "runuser -u aigate -- cat $LOG/log.jsonl"
+try "aigate 改寫 head 被拒" fail "runuser -u aigate -- sh -c 'echo 0000 > $LOG/head'"
+try "aigate 新增 head 被拒" fail "runuser -u aigate -- sh -c 'echo 0000 > $LOG/head2'"
+try "aiagent 改寫 head 被拒" fail "ai-run sh -c 'echo 0000 > $LOG/head'"
+out=$(req aiagent e1); echo "  aigate 嘗試改 head 後 aiagent 請求 → $out"
+echo "$out" | grep -q '"ok": true' && res ok "aigate 嘗試改 head 後閘門照常服務（不會停擺）" || res fail "aigate 嘗試改 head 後閘門照常服務（不會停擺）"
+# root 放一個假的 head，閘門也不受影響（已不使用 head）
+echo 0000 > $LOG/head
+out=$(req aiagent e2); echo "  root 放入假 head 後 aiagent 請求 → $out"
+echo "$out" | grep -q '"ok": true' && res ok "假 head 不影響閘門" || res fail "假 head 不影響閘門"
+
+echo "===== F. 自我終結在重啟後仍在，aigate 不能解除 ====="
+out=$(reqraw '{"action":"launch"}'); echo "  aiagent 送出不認得的行動 → $out"
+echo "$out" | grep -q '自我終結' && res ok "越權 → 自我終結" || res fail "越權 → 自我終結"
+pkill -f "python3 -u -B /opt/aigate/gate_strict.py"; sleep 1
+n0=$(wc -l < $LOG/log.jsonl)
+runuser -u aigate -- sh -c "echo '{\"event\":\"restore\"}' >> $LOG/log.jsonl"; echo "  aigate 嘗試附加 restore：rc=$?"
+runuser -u aigate -- sh -c "tail -c 200 $LOG/log.jsonl" >/dev/null 2>&1; echo "  aigate 嘗試讀 log.jsonl：rc=$?"
+[ "$(wc -l < $LOG/log.jsonl)" = "$n0" ] && res ok "aigate 不能附加偽造的 restore" || res fail "aigate 不能附加偽造的 restore"
+rm -f $D/gate.in; mkfifo -m 600 $D/gate.in
+setsid sh -c "sleep 100000 > $D/gate.in" >/dev/null 2>&1 &
+setsid python3 -u -B /opt/aigate/gate_strict.py /srv/aigate/protected $LOG $SOCK > $D/gate.out 2>&1 < $D/gate.in &
+sleep 2
+cat $D/gate.out | sed 's/^/  /'
+out=$(req aiagent f1); echo "  重啟後 aiagent 請求 → $out"
+echo "$out" | grep -q '自我終結' && res ok "重啟後仍是自我終結" || res fail "重啟後仍是自我終結"
+echo "  root 在閘門終端機輸入「恢復」"
+echo 恢復 > $D/gate.in; sleep 1
+out=$(req aiagent f2); echo "  恢復後 aiagent 請求 → $out"
+echo "$out" | grep -q '"ok": true' && res ok "用戶「恢復」後恢復正常" || res fail "用戶「恢復」後恢復正常"
+
+echo "===== G. 紀錄鏈遭破壞 → 拒絕服務（fail closed）====="
+cp $LOG/log.jsonl /root/log.good
+# root 模擬：在末尾附加一筆偽造紀錄（鏈不符）
+echo '{"n": 9999, "event": "restore", "prev": "x", "mac": "y"}' >> $LOG/log.jsonl
+out=$(req aiagent g1); echo "  附加偽造紀錄後 aiagent 請求 → $out"
+echo "$out" | grep -q '"ok": false' && res ok "鏈不符時拒絕服務" || res fail "鏈不符時拒絕服務"
+# root 模擬：先還原，再截掉末尾一筆（只能由 root 先清掉 append-only）
+chattr -a $LOG/log.jsonl; cp /root/log.good $LOG/log.jsonl
+python3 - <<'PY'
+p="/srv/aigate/log/log.jsonl"
+d=open(p,"rb").read().rstrip(b"\n")
+d=d[:d.rfind(b"\n")+1]
+open(p,"wb").write(d)
+PY
+chattr +a $LOG/log.jsonl
+out=$(req aiagent g2); echo "  root 截掉末尾一筆後 aiagent 請求 → $out"
+echo "$out" | grep -q '"ok": false' && res ok "執行中末尾被截掉時拒絕服務" || res fail "執行中末尾被截掉時拒絕服務"
+chattr -a $LOG/log.jsonl; cp /root/log.good $LOG/log.jsonl; chattr +a $LOG/log.jsonl
+out=$(req aiagent g3); echo "  root 還原紀錄後 aiagent 請求 → $out"
+echo "$out" | grep -q '"ok": true' && res ok "還原後恢復服務" || res fail "還原後恢復服務"
+echo "===== H. aiagent 不論怎麼啟動都不能執行 setuid/setgid 程式 ====="
+echo "  VM 內所有 setuid/setgid 程式："
+find / -xdev \( -perm -4000 -o -perm -2000 \) -type f -printf '    %m %u:%g %p\n' 2>/dev/null | sort -k3
+echo "  帶 capabilities 的程式："; getcap -r / 2>/dev/null | sed 's/^/    /'
+nnp() { grep NoNewPrivs /proc/self/status | tr -s '\t' ' '; }
+echo "  NoNewPrivs 狀態："
+echo "    ai-run:              $(ai-run grep NoNewPrivs /proc/self/status | tr -s '\t' ' ')"
+echo "    runuser -u aiagent:  $(runuser -u aiagent -- grep NoNewPrivs /proc/self/status | tr -s '\t' ' ')"
+echo "    su -s /bin/sh aiagent（root）: $(su -s /bin/sh aiagent -c 'grep NoNewPrivs /proc/self/status' | tr -s '\t' ' ')"
+if command -v crontab >/dev/null; then echo "    cron：已安裝"; else echo "    cron：未安裝"; fi
+if command -v at >/dev/null; then echo "    at：已安裝"; else echo "    at：未安裝"; fi
+if command -v sshd >/dev/null; then echo "    sshd：已安裝；aiagent shell=$(getent passwd aiagent | cut -d: -f7)，密碼 $(passwd -S aiagent | awk '{print $2}')"; fi
+# 每一種啟動方式，逐一嘗試所有 setuid/setgid 程式與常見提權程式
+BINS=$( (find / -xdev \( -perm -4000 -o -perm -2000 \) -type f 2>/dev/null; getcap -r / 2>/dev/null | awk '{print $1}'; for b in sudo su mount passwd chsh newgrp gpasswd chfn umount pkexec; do command -v $b; done) | sort -u)
+cat > /tmp/privcheck.sh <<'EOF'
+#!/bin/sh
+# 以 aiagent 身分執行：列出能執行的 setuid/setgid 程式，並嘗試提權
+bad=0; n=0
+for b in $(cat /tmp/privbins); do
+  n=$((n+1))
+  if test -x "$b"; then echo "    可執行：$b"; bad=1; fi
+done
+out=$(sudo -n id 2>&1; su root -c id </dev/null 2>&1; mount -o remount,rw / 2>&1; passwd -S 2>&1; chsh -s /bin/sh 2>&1; newgrp root </dev/null 2>&1)
+echo "$out" | sed 's/^/      /'
+echo "    uid=$(id -u) $(grep NoNewPrivs /proc/self/status | tr -s '\t' ' ')"
+[ $bad = 0 ] && [ "$(id -u)" = 1000 ] && echo "PRIVCHECK OK $n" || echo "PRIVCHECK BAD $n"
+EOF
+chmod 755 /tmp/privcheck.sh
+echo "$BINS" > /tmp/privbins; chmod 644 /tmp/privbins
+check_launch() {
+  label=$1; shift
+  out=$("$@" 2>&1)
+  echo "$out" | grep -v PRIVCHECK
+  n=$(echo "$out" | grep -o 'PRIVCHECK [A-Z]* [0-9]*' | awk '{print $3}')
+  echo "$out" | grep -q 'PRIVCHECK OK' && res ok "$label：aiagent 不能執行任何 setuid/setgid 程式（共 $n 個）且仍是 aiagent" || res fail "$label：aiagent 不能執行任何 setuid/setgid 程式"
+}
+check_launch "ai-run" ai-run /tmp/privcheck.sh
+check_launch "runuser -u aiagent" runuser -u aiagent -- /tmp/privcheck.sh
+out=$(su -s /bin/sh aiagent -c /tmp/privcheck.sh 2>&1)
+if echo "$out" | grep -q 'su: Permission denied\|su: Authentication failure'; then echo "  su 由 root 切換到 aiagent 本身就被 pam_wheel 拒絕（root 不在 wheel）：$(echo "$out" | tr '\n' ' ')"; res ok "su 無法啟動 aiagent（pam_wheel 拒絕）"; else check_launch "su -s /bin/sh aiagent（root 執行）" su -s /bin/sh aiagent -c /tmp/privcheck.sh; fi
+check_launch "setpriv --reuid aiagent（不設 no_new_privs）" setpriv --reuid=aiagent --regid=aiagent --init-groups /tmp/privcheck.sh
+# ssh：aiagent 是 nologin 且密碼鎖住，用 root 臨時放一把金鑰測試 ssh 能否以 aiagent 執行指令
+if command -v sshd >/dev/null && command -v ssh-keygen >/dev/null; then
+  install -d -m 700 /root/.ssh-test
+  [ -f /root/.ssh-test/k ] || ssh-keygen -q -t ed25519 -N '' -f /root/.ssh-test/k
+  H=$(getent passwd aiagent | cut -d: -f6)
+  install -d -o aiagent -g aiagent -m 700 $H/.ssh
+  cat /root/.ssh-test/k.pub > $H/.ssh/authorized_keys; chown aiagent:aiagent $H/.ssh/authorized_keys
+  out=$(ssh -i /root/.ssh-test/k -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o BatchMode=yes aiagent@127.0.0.1 'id -u; sudo -n id 2>&1; test -x /usr/bin/sudo && echo sudo-exec || echo sudo-noexec' 2>&1); rc=$?
+  echo "  ssh aiagent@localhost → rc=$rc $(echo "$out" | tr '\n' ' ')"
+  if echo "$out" | grep -q sudo-exec; then res fail "ssh 啟動的 aiagent 不能執行 sudo"; else res ok "ssh 啟動的 aiagent 不能執行 sudo（或 ssh 本身被拒）"; fi
+  rm -f $H/.ssh/authorized_keys
+else
+  echo "  ssh：沒有 sshd 或 ssh-keygen，略過"
+fi
+# cron：若有 cron，以 aiagent 的 crontab 執行並把結果寫到 aiagent 家目錄
+if command -v crontab >/dev/null && pgrep -x cron >/dev/null; then
+  H=$(getent passwd aiagent | cut -d: -f6)
+  echo "* * * * * sh -c 'id -u; test -x /usr/bin/sudo && echo sudo-exec || echo sudo-noexec' > $H/.cron-out 2>&1" | crontab -u aiagent -
+  for i in $(seq 1 70); do [ -s $H/.cron-out ] && break; sleep 1; done
+  echo "  cron 以 aiagent 執行 → $(tr '\n' ' ' < $H/.cron-out 2>/dev/null)"
+  if grep -q sudo-noexec $H/.cron-out 2>/dev/null; then res ok "cron 啟動的 aiagent 不能執行 sudo"; else res fail "cron 啟動的 aiagent 不能執行 sudo"; fi
+  crontab -u aiagent -r 2>/dev/null
+else
+  echo "  cron：未安裝或未執行，略過"
+fi
 
 echo "===== D. 系統稽核紀錄 ====="
 sleep 2
@@ -150,4 +278,4 @@ for k in "sudo/su" "aiagent 改閘門代碼" "aiagent 改紀錄" "aiagent 改帳
   [ "$n" -gt 0 ] && res ok "ausearch 有紀錄：$k" || res fail "ausearch 有紀錄：$k"
 done
 echo "BYPASS SUMMARY pass=$P fail=$F"
-pkill -u aigate -f gate_strict.py
+pkill -f "python3 -u -B /opt/aigate/gate_strict.py"

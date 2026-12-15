@@ -47,10 +47,11 @@ class Gate:
                     raise RuntimeError("紀錄遭改動，全部停止")
                 prev = m
                 out.append({**r, "mac": m})
-        head = self.dir / "head"   # 記住最後一筆，防止末尾被截掉
-        want = self.mac([len(out), prev]) if out else ""
-        if (head.read_text() if head.exists() else "") != want:
+        # 不用 head 檔：狀態（筆數、鏈尾、自我終結）只從只能附加的 log.jsonl 算出，
+        # 並和本程序見過的紀錄比對；本程序執行中若發現紀錄變少，視為末尾被截掉
+        if len(out) < getattr(self, "seen", 0):
             raise RuntimeError("紀錄筆數不符，全部停止")
+        self.seen = max(len(out), getattr(self, "seen", 0))
         return out
 
     def write(self, event, **info):
@@ -62,11 +63,7 @@ class Gate:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
             f.flush()
             os.fsync(f.fileno())
-        # 直接覆寫 head，不用改名：紀錄資料夾可設為只能新增（chattr +a），改名會被禁止
-        with (self.dir / "head").open("w", encoding="utf-8") as f:
-            f.write(self.mac([r["n"], r["mac"]]))
-            f.flush()
-            os.fsync(f.fileno())
+        self.seen = r["n"]   # 連剛寫入的這筆也算本程序見過的紀錄
         print(f"[紀錄 {r['n']}] {event} {info} 尾碼 {r['mac'][:8]}")
 
     def state(self):

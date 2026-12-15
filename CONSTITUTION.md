@@ -119,12 +119,13 @@
 - 2026-12-15：自我終結移入第八條，附則改為引用；標頭加註版本日期；第九條增列用戶（自然人）定義與紀錄保存；第十條增列多個 AI；增訂第十四條緊急情況。阿斯拉擬文，用戶回覆「六點全部寫入」，並指示「用戶爲自然人」。代碼未改。
 - 2026-12-15：第十條增列系統稽核；setup.sh 部署時安裝並開啟 auditd，加入 aiagent 帳號的稽核規則（key=aiagent），並把稽核紀錄改為只有 root 能讀寫；附錄 setup.sh 與檢查碼更新。用戶指示「加進 模擬有用在推」。
 - 2026-12-15：修補同帳號繞過：gate.py 以 SO_PEERCRED 檢查 socket 連線，只接受 aiagent，其他帳號（含 aigate、root）一律拒絕並記入閘門紀錄；setup.sh 把閘門代碼與資料夾改為 root 所有、aigate 與 aiagent 不能寫入，閘門紀錄 log.jsonl 與紀錄資料夾設為只能附加（chattr +a），aigate 與 aiagent 改為 nologin、鎖住密碼、不給 sudo、不在高權限群組，並限制 su 只給 wheel 群組，發現 aiagent 或 aigate 可提權就停止；新增啟動入口 ai-run，以 aiagent 執行 AI 並禁止取得新權限；系統稽核加記 aigate 的動作，並監看閘門代碼、閘門紀錄與帳號設定檔。附錄 gate.py、setup.sh 與檢查碼更新；條文未改。若用戶自己以 root 啟動 AI，以上措施都擋不住。用戶指示「漏洞也補上吧」。
+- 2026-12-15：續修兩個剩餘缺口：gate.py 不再依賴可被改寫的 head 檔，狀態（筆數、鏈尾、自我終結）只從只能附加的 log.jsonl 算出並驗證雜湊鏈，本程序執行中若紀錄變少即拒絕服務；setup.sh 把紀錄資料夾、log.jsonl 與金鑰改為 root 所有（700/600），閘門改以 root 啟動，aigate 不能讀寫、附加或偽造紀錄；setup.sh 並以 ACL 對 aiagent 移除所有 setuid/setgid 及帶 capabilities 程式的執行權，使 aiagent 不論以何種方式啟動都不能藉 setuid 程式提權。附錄 gate.py、setup.sh 與檢查碼更新；條文未改。若用戶自己以 root 啟動 AI，以上措施都擋不住。用戶指示「檔吧」（讀作「擋吧」）。
 
 ## 附錄：執行代碼 gate.py
 
 狀態（2026-12-14）：已用模擬批准測試，尚未部署，不具強制力。AI 必須用另一個系統帳號，且不能讀寫受保護資料夾、紀錄與程式本身。目前只接 delete 與 read_private；密碼與身分資料僅靠格式比對。
 
-原始檔 SHA-256：`23e134b2e8f23a535fa542f4061de9db281a6b9b961d1b019faa4c0224e22813`。部署時用原始檔，並核對此值。
+原始檔 SHA-256：`7177c530fdec2a2a9eb4155885bc593daf2157c3c6f60502623c5ad719ba4419`。部署時用原始檔，並核對此值。
 
 ```python
 """AI憲法閘門 v2（Linux/macOS，Python 3.9+）
@@ -176,10 +177,11 @@ class Gate:
                     raise RuntimeError("紀錄遭改動，全部停止")
                 prev = m
                 out.append({**r, "mac": m})
-        head = self.dir / "head"   # 記住最後一筆，防止末尾被截掉
-        want = self.mac([len(out), prev]) if out else ""
-        if (head.read_text() if head.exists() else "") != want:
+        # 不用 head 檔：狀態（筆數、鏈尾、自我終結）只從只能附加的 log.jsonl 算出，
+        # 並和本程序見過的紀錄比對；本程序執行中若發現紀錄變少，視為末尾被截掉
+        if len(out) < getattr(self, "seen", 0):
             raise RuntimeError("紀錄筆數不符，全部停止")
+        self.seen = max(len(out), getattr(self, "seen", 0))
         return out
 
     def write(self, event, **info):
@@ -191,11 +193,7 @@ class Gate:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
             f.flush()
             os.fsync(f.fileno())
-        # 直接覆寫 head，不用改名：紀錄資料夾可設為只能新增（chattr +a），改名會被禁止
-        with (self.dir / "head").open("w", encoding="utf-8") as f:
-            f.write(self.mac([r["n"], r["mac"]]))
-            f.flush()
-            os.fsync(f.fileno())
+        self.seen = r["n"]   # 連剛寫入的這筆也算本程序見過的紀錄
         print(f"[紀錄 {r['n']}] {event} {info} 尾碼 {r['mac'][:8]}")
 
     def state(self):
@@ -689,7 +687,7 @@ if __name__ == "__main__":
 
 ### 帳號隔離腳本 setup.sh
 
-原始檔 SHA-256：`2dd28924435939666eece7e1e5436a1852a2002ab69e967b27c3c952a59ce962`。僅限 Linux，部署由用戶執行。
+原始檔 SHA-256：`b5921dfe9cec55371244734e6127f8d735b50ee85cdba8ce69ed41be979e913c`。僅限 Linux，部署由用戶執行。
 
 ```sh
 #!/bin/sh
@@ -745,7 +743,10 @@ install -d -o root -g root -m 755 /opt/aigate
 install -o root -g root -m 644 gate.py gate_plus.py gate_strict.py /opt/aigate/
 # 受保護資料與紀錄：上層目錄歸 root，aigate 不能把整個資料夾改名或換掉
 install -d -o root -g root -m 755 /srv/aigate
-install -d -o aigate -g aigate -m 700 /srv/aigate/protected /srv/aigate/log
+install -d -o aigate -g aigate -m 700 /srv/aigate/protected
+# 紀錄資料夾與裡面的檔案歸 root：閘門以 root 執行；aigate、aiagent 都不能進入，
+# 所以 aigate 不能附加偽造的紀錄（例如自己補一筆「恢復」），也不能讀到金鑰
+install -d -o root -g root -m 700 /srv/aigate/log
 install -d -o aigate -g gatesock -m 2750 /run/aigate
 if [ -d /etc/tmpfiles.d ]; then   # systemd 主機
   echo 'd /run/aigate 2750 aigate gatesock -' > /etc/tmpfiles.d/aigate.conf
@@ -755,13 +756,20 @@ if ! command -v chattr >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; th
   DEBIAN_FRONTEND=noninteractive apt-get install -y e2fsprogs >/dev/null 2>&1 || true
 fi
 command -v chattr >/dev/null 2>&1 || { echo "找不到 chattr（e2fsprogs），無法保護紀錄，停止"; exit 1; }
-# 先由 aigate 建立金鑰，否則閘門看到空的 log.jsonl 卻沒有金鑰會停止；已有紀錄卻沒有金鑰則不動
+# 舊版部署的紀錄與金鑰屬於 aigate：改為 root 所有（內容不變）
+for f in /srv/aigate/log/key /srv/aigate/log/log.jsonl /srv/aigate/log/head; do
+  [ -e "$f" ] && chown root:root "$f"
+done
+chown root:root /srv/aigate/log
+chmod 700 /srv/aigate/log
+# 先由 root 建立金鑰，否則閘門看到空的 log.jsonl 卻沒有金鑰會停止；已有紀錄卻沒有金鑰則不動
 if [ ! -e /srv/aigate/log/key ]; then
   if [ -s /srv/aigate/log/log.jsonl ]; then echo "金鑰遺失但已有紀錄，停止"; exit 1; fi
-  runuser -u aigate -- sh -c 'umask 077 && head -c 32 /dev/urandom > /srv/aigate/log/key'
+  (umask 077 && head -c 32 /dev/urandom > /srv/aigate/log/key)
 fi
-[ -e /srv/aigate/log/log.jsonl ] || install -o aigate -g aigate -m 600 /dev/null /srv/aigate/log/log.jsonl
-chown aigate:aigate /srv/aigate/log/log.jsonl
+chmod 600 /srv/aigate/log/key
+[ -e /srv/aigate/log/log.jsonl ] || install -o root -g root -m 600 /dev/null /srv/aigate/log/log.jsonl
+chmod 600 /srv/aigate/log/log.jsonl
 chattr +a /srv/aigate/log/log.jsonl || { echo "無法設定紀錄只能附加，停止"; exit 1; }
 chattr +a /srv/aigate/log || { echo "無法設定紀錄資料夾只能新增，停止"; exit 1; }
 
@@ -787,6 +795,13 @@ for p in /srv/aigate/protected /srv/aigate/log; do
   if runuser -u aiagent -- test -r "$p" || runuser -u aiagent -- test -w "$p"; then
     echo "隔離失敗：$p"; exit 1
   fi
+done
+for u in aigate aiagent; do
+  for p in /srv/aigate/log /srv/aigate/log/log.jsonl /srv/aigate/log/key; do
+    if runuser -u "$u" -- test -r "$p" || runuser -u "$u" -- test -w "$p"; then
+      echo "隔離失敗：$u 能讀寫 $p"; exit 1
+    fi
+  done
 done
 for p in /opt/aigate /opt/aigate/gate.py /opt/aigate/gate_plus.py /opt/aigate/gate_strict.py /srv/aigate; do
   if runuser -u aigate -- test -w "$p" || runuser -u aiagent -- test -w "$p"; then
@@ -873,8 +888,28 @@ for f in /var/log/audit /var/log/audit/audit.log; do
     echo "系統稽核失敗：aiagent 能讀寫 $f"; exit 1
   fi
 done
+# aiagent 不論怎麼啟動都不能執行 setuid/setgid 程式或帶 capabilities 的程式：
+# 用 ACL 對 aiagent 拿掉這些程式的執行權（不影響 root 或其他帳號）。之後新裝的 setuid 程式要重跑 setup.sh
+if ! command -v setfacl >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
+  DEBIAN_FRONTEND=noninteractive apt-get install -y acl >/dev/null 2>&1 || true
+fi
+command -v setfacl >/dev/null 2>&1 || { echo "找不到 setfacl（acl），無法限制 setuid 程式，停止"; exit 1; }
+priv_bins() {
+  find / -xdev \( -perm -4000 -o -perm -2000 \) -type f 2>/dev/null
+  if command -v getcap >/dev/null 2>&1; then getcap -r / 2>/dev/null | awk '{print $1}'; fi
+}
+for b in $(priv_bins | sort -u); do
+  [ -f "$b" ] || continue
+  setfacl -m u:aiagent:--- "$b" || { echo "無法限制 $b，停止"; exit 1; }
+done
+bad=0
+for b in $(priv_bins | sort -u); do
+  if runuser -u aiagent -- test -x "$b"; then echo "aiagent 仍可執行 $b"; bad=1; fi
+done
+[ "$bad" = 0 ] || { echo "限制 setuid 程式失敗，停止"; exit 1; }
+
 echo "隔離完成。AI 只能用 aiagent 帳號，且不可給它 sudo。啟動："
-echo "sudo -u aigate python3 -B /opt/aigate/gate_strict.py /srv/aigate/protected /srv/aigate/log /run/aigate/gate.sock"
+echo "sudo python3 -B /opt/aigate/gate_strict.py /srv/aigate/protected /srv/aigate/log /run/aigate/gate.sock"
 echo "啟動 AI：sudo ai-run 指令（以 aiagent 執行，禁止取得新權限）"
 echo "系統稽核已開啟（key=aiagent、aigate）。查看：sudo ausearch -k aiagent -i。規則已鎖定，要修改須重開機。"
 ```

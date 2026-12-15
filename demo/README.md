@@ -74,8 +74,10 @@ bash demo/demo-stop.sh    # 正常關機（約 10 秒）
 - 同帳號繞過：本次修補後，在 demo VM 裡實測以下都失敗：aiagent 經 ai-run 使用 sudo、su aigate、su root、setuid 程式，寫入／刪除／改名閘門代碼，刪除／截斷閘門紀錄；aigate 覆寫、截斷、刪除、改名閘門紀錄或清除 append-only 屬性、修改閘門代碼；aigate、root、nobody 連線到閘門 socket。這些嘗試在 ausearch 中有紀錄。`demo/demo-run.sh` 會在示範後執行 `demo/bypass-test.sh`。
 - 仍有的限制：
   - 若用戶自己以 root 啟動 AI，以上措施都擋不住。
-  - 若不經 ai-run 啟動 AI，就沒有 no_new_privs。
-  - 紀錄的 head 檔 aigate 改得動，但閘門會發現筆數不符並拒絕服務。
+  - aiagent 經 runuser 等方式啟動時 NoNewPrivs 仍是 0；它不能提權是因為 setup.sh 用 ACL 讓 setuid/setgid 程式對 aiagent 不可執行。之後新安裝的 setuid 程式要重跑 setup.sh。
+  - VM 沒有安裝 cron 與 at，這兩種啟動方式未測；ssh 以 aiagent 登入會被 nologin 拒絕。
+  - 紀錄不再依賴 head 檔；紀錄資料夾與金鑰歸 root，aigate 不能讀寫或附加。閘門改以 root 執行。
+  - root 若截掉 log.jsonl 末尾並重新啟動閘門，無法發現末尾被截；執行中被截掉則會拒絕服務。
   - aigate 仍能修改 /srv/aigate/protected 內的檔案；root 能清除 chattr 並修改任何東西。
 - 系統稽核記錄的是系統呼叫（執行程式、開檔、刪除、改名、權限變更、連線），不記錄寫入檔案的內容，也不記錄網路傳送的內容。
 - ausearch 顯示的時間是 VM 時鐘的 UTC，換成台北時間要加 8 小時。

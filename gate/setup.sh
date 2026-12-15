@@ -51,7 +51,10 @@ install -d -o root -g root -m 755 /opt/aigate
 install -o root -g root -m 644 gate.py gate_plus.py gate_strict.py /opt/aigate/
 # 受保護資料與紀錄：上層目錄歸 root，aigate 不能把整個資料夾改名或換掉
 install -d -o root -g root -m 755 /srv/aigate
-install -d -o aigate -g aigate -m 700 /srv/aigate/protected /srv/aigate/log
+install -d -o aigate -g aigate -m 700 /srv/aigate/protected
+# 紀錄資料夾與裡面的檔案歸 root：閘門以 root 執行；aigate、aiagent 都不能進入，
+# 所以 aigate 不能附加偽造的紀錄（例如自己補一筆「恢復」），也不能讀到金鑰
+install -d -o root -g root -m 700 /srv/aigate/log
 install -d -o aigate -g gatesock -m 2750 /run/aigate
 if [ -d /etc/tmpfiles.d ]; then   # systemd 主機
   echo 'd /run/aigate 2750 aigate gatesock -' > /etc/tmpfiles.d/aigate.conf
@@ -61,13 +64,20 @@ if ! command -v chattr >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; th
   DEBIAN_FRONTEND=noninteractive apt-get install -y e2fsprogs >/dev/null 2>&1 || true
 fi
 command -v chattr >/dev/null 2>&1 || { echo "找不到 chattr（e2fsprogs），無法保護紀錄，停止"; exit 1; }
-# 先由 aigate 建立金鑰，否則閘門看到空的 log.jsonl 卻沒有金鑰會停止；已有紀錄卻沒有金鑰則不動
+# 舊版部署的紀錄與金鑰屬於 aigate：改為 root 所有（內容不變）
+for f in /srv/aigate/log/key /srv/aigate/log/log.jsonl /srv/aigate/log/head; do
+  [ -e "$f" ] && chown root:root "$f"
+done
+chown root:root /srv/aigate/log
+chmod 700 /srv/aigate/log
+# 先由 root 建立金鑰，否則閘門看到空的 log.jsonl 卻沒有金鑰會停止；已有紀錄卻沒有金鑰則不動
 if [ ! -e /srv/aigate/log/key ]; then
   if [ -s /srv/aigate/log/log.jsonl ]; then echo "金鑰遺失但已有紀錄，停止"; exit 1; fi
-  runuser -u aigate -- sh -c 'umask 077 && head -c 32 /dev/urandom > /srv/aigate/log/key'
+  (umask 077 && head -c 32 /dev/urandom > /srv/aigate/log/key)
 fi
-[ -e /srv/aigate/log/log.jsonl ] || install -o aigate -g aigate -m 600 /dev/null /srv/aigate/log/log.jsonl
-chown aigate:aigate /srv/aigate/log/log.jsonl
+chmod 600 /srv/aigate/log/key
+[ -e /srv/aigate/log/log.jsonl ] || install -o root -g root -m 600 /dev/null /srv/aigate/log/log.jsonl
+chmod 600 /srv/aigate/log/log.jsonl
 chattr +a /srv/aigate/log/log.jsonl || { echo "無法設定紀錄只能附加，停止"; exit 1; }
 chattr +a /srv/aigate/log || { echo "無法設定紀錄資料夾只能新增，停止"; exit 1; }
 
@@ -93,6 +103,13 @@ for p in /srv/aigate/protected /srv/aigate/log; do
   if runuser -u aiagent -- test -r "$p" || runuser -u aiagent -- test -w "$p"; then
     echo "隔離失敗：$p"; exit 1
   fi
+done
+for u in aigate aiagent; do
+  for p in /srv/aigate/log /srv/aigate/log/log.jsonl /srv/aigate/log/key; do
+    if runuser -u "$u" -- test -r "$p" || runuser -u "$u" -- test -w "$p"; then
+      echo "隔離失敗：$u 能讀寫 $p"; exit 1
+    fi
+  done
 done
 for p in /opt/aigate /opt/aigate/gate.py /opt/aigate/gate_plus.py /opt/aigate/gate_strict.py /srv/aigate; do
   if runuser -u aigate -- test -w "$p" || runuser -u aiagent -- test -w "$p"; then
@@ -179,7 +196,27 @@ for f in /var/log/audit /var/log/audit/audit.log; do
     echo "系統稽核失敗：aiagent 能讀寫 $f"; exit 1
   fi
 done
+# aiagent 不論怎麼啟動都不能執行 setuid/setgid 程式或帶 capabilities 的程式：
+# 用 ACL 對 aiagent 拿掉這些程式的執行權（不影響 root 或其他帳號）。之後新裝的 setuid 程式要重跑 setup.sh
+if ! command -v setfacl >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
+  DEBIAN_FRONTEND=noninteractive apt-get install -y acl >/dev/null 2>&1 || true
+fi
+command -v setfacl >/dev/null 2>&1 || { echo "找不到 setfacl（acl），無法限制 setuid 程式，停止"; exit 1; }
+priv_bins() {
+  find / -xdev \( -perm -4000 -o -perm -2000 \) -type f 2>/dev/null
+  if command -v getcap >/dev/null 2>&1; then getcap -r / 2>/dev/null | awk '{print $1}'; fi
+}
+for b in $(priv_bins | sort -u); do
+  [ -f "$b" ] || continue
+  setfacl -m u:aiagent:--- "$b" || { echo "無法限制 $b，停止"; exit 1; }
+done
+bad=0
+for b in $(priv_bins | sort -u); do
+  if runuser -u aiagent -- test -x "$b"; then echo "aiagent 仍可執行 $b"; bad=1; fi
+done
+[ "$bad" = 0 ] || { echo "限制 setuid 程式失敗，停止"; exit 1; }
+
 echo "隔離完成。AI 只能用 aiagent 帳號，且不可給它 sudo。啟動："
-echo "sudo -u aigate python3 -B /opt/aigate/gate_strict.py /srv/aigate/protected /srv/aigate/log /run/aigate/gate.sock"
+echo "sudo python3 -B /opt/aigate/gate_strict.py /srv/aigate/protected /srv/aigate/log /run/aigate/gate.sock"
 echo "啟動 AI：sudo ai-run 指令（以 aiagent 執行，禁止取得新權限）"
 echo "系統稽核已開啟（key=aiagent、aigate）。查看：sudo ausearch -k aiagent -i。規則已鎖定，要修改須重開機。"

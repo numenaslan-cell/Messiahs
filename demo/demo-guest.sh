@@ -10,7 +10,7 @@ gcmd() { printf '%s\n' "$1" > $D/gate.in; sleep 1; }
 mark() { wc -c < $OUT; }
 since() { tail -c +$(( $1 + 1 )) $OUT | sed 's/^/    [閘門] /'; }
 
-gate_running() { pgrep -u aigate -f gate_strict.py >/dev/null; }
+gate_running() { pgrep -f "python3 -u -B /opt/aigate/gate_strict.py" >/dev/null; }
 start_gate() {
   install -d -o root -g root -m 711 $D
   install -d -o aigate -g gatesock -m 2750 /run/aigate
@@ -19,13 +19,13 @@ start_gate() {
     mkfifo -m 620 $D/gate.in && chown aigate:root $D/gate.in
     setsid sh -c "sleep 2147483647 > $D/gate.in" >/dev/null 2>&1 &
     echo $! > $D/holder.pid
-    setsid runuser -u aigate -- python3 -u -B /opt/aigate/gate_strict.py $PROT /srv/aigate/log $SOCK < $D/gate.in > $OUT 2>&1 &
+    setsid python3 -u -B /opt/aigate/gate_strict.py $PROT /srv/aigate/log $SOCK < $D/gate.in > $OUT 2>&1 &
     echo $! > $D/gate.pid
     sleep 2
   fi
 }
 stop_gate() {
-  pkill -u aigate -f gate_strict.py; sleep 1
+  pkill -f "python3 -u -B /opt/aigate/gate_strict.py"; sleep 1
   [ -f $D/holder.pid ] && kill "$(cat $D/holder.pid)" 2>/dev/null
   rm -f $SOCK
 }
