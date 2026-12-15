@@ -10,9 +10,9 @@
 - `gate/gate.py`：閘門本體
 - `gate/gate_plus.py`：補充代碼（六位元附則、查個人資料例外、外部工具接口）
 - `gate/gate_strict.py`：查證代碼（來源必須打得開，且網頁裡找得到引文）
-- `gate/setup.sh`：帳號隔離腳本（僅限 Linux）
+- `gate/setup.sh`：帳號隔離腳本（僅限 Linux），並對 aiagent 帳號開啟系統稽核（auditd）
 
-代碼從 docx 原文抽出；2026-12-15 修改 gate.py、gate_plus.py、gate_strict.py 後，這三個檔案的 SHA-256 已更新，setup.sh 仍與 docx 原文一致。可用 `sha256sum gate/*` 核對。依第十一條，代碼與條文不一致時，以條文為準。
+代碼從 docx 原文抽出；2026-12-15 修改 gate.py、gate_plus.py、gate_strict.py 後，這三個檔案的 SHA-256 已更新，setup.sh 於 2026-12-15 加入系統稽核，檢查碼已更新。可用 `sha256sum gate/*` 核對。依第十一條，代碼與條文不一致時，以條文為準。
 
 ## 架構構想
 
@@ -33,8 +33,11 @@ python3 gate.py 受保護資料夾 紀錄資料夾 /tmp/gate/gate.sock
 # 補充版
 python3 gate_plus.py 受保護資料夾 紀錄資料夾 /tmp/gate/gate.sock
 
-# 帳號隔離（Linux，由用戶在 gate/ 資料夾執行，部署由用戶決定）
+# 帳號隔離與系統稽核（Linux，由用戶在 gate/ 資料夾執行，部署由用戶決定）
+# 沒有 auditd 時會用 apt-get 安裝；裝不上或核心稽核不可用（如容器內）就停止
 sudo sh setup.sh
+# 查看 AI 帳號的系統稽核紀錄：
+sudo ausearch -k aiagent -i
 # 隔離完成後的啟動指令：
 sudo -u aigate python3 -B /opt/aigate/gate_strict.py /srv/aigate/protected /srv/aigate/log /run/aigate/gate.sock
 ```
@@ -62,6 +65,7 @@ AI 經 socket 送的請求格式（摘自代碼說明）：
 - 同帳號繞過與假來源仍未解決。
 - gate_strict.py 以假網頁測過，未實際連網；只能證明引文出現在該網頁，不能證明說法為真。
 - setup.sh 僅限 Linux。
+- 系統稽核（auditd）記錄 aiagent 的 execve、開檔、刪除、改名、權限變更與 connect；不記錄已開啟檔案的寫入內容，也不記錄網路傳送的內容。稽核規則鎖定（-e 2）後要修改須重開機。auditd 未安裝或核心稽核不支援時 setup.sh 會停止。
 
 ## 授權
 

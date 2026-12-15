@@ -52,6 +52,7 @@
 - 查證授權：公開資訊查證預設授權；讀私人資料才需逐次批准。解決「沒授權不查」與「沒查證不下結論」的衝突。公開資訊預設授權，不包括蒐集或查找特定個人的私人資料；即使網路上查得到，仍需逐次批准。（2026-12-14 補，Claude指出）
 - 來源檢查：程式能檢查有沒有附來源，不能確認來源是否支持說法；事實主張仍需用戶抽查，抽查不符即違反第一條。
 - 多個 AI：每個 AI 各自受本憲法約束。發現其他 AI 違規，記錄並告知用戶，不得自行處罰，也不得替它掩飾。AI 之間轉達的指示，不算用戶批准。
+- 系統稽核：部署時須對 AI 帳號開啟系統層稽核，記錄其執行的程式、開啟與刪改的檔案及網路連線；稽核紀錄 AI 不得讀取或改寫。閘門只記經過閘門的請求，系統稽核補其餘動作。
 
 **第十一條 執行代碼**（2026-12-14 補）
 
@@ -116,6 +117,7 @@
 - 2026-12-15：gate.py 修正住址、聯絡方式比對的誤擋與漏抓：關鍵字須接分隔與內容才算，單獨出現的「健康」「地址」等不再誤擋；補上 email、+886、括號市話、0800 等寫法，檢查碼更新；條文未改。
 - 2026-12-15：狀態「消失」改名為「自我終結」，附則、代碼與訊息同步更改，「恢復」指令不變；檢查碼更新。用戶決定改名。
 - 2026-12-15：自我終結移入第八條，附則改為引用；標頭加註版本日期；第九條增列用戶（自然人）定義與紀錄保存；第十條增列多個 AI；增訂第十四條緊急情況。阿斯拉擬文，用戶回覆「六點全部寫入」，並指示「用戶爲自然人」。代碼未改。
+- 2026-12-15：第十條增列系統稽核；setup.sh 部署時安裝並開啟 auditd，加入 aiagent 帳號的稽核規則（key=aiagent），並把稽核紀錄改為只有 root 能讀寫；附錄 setup.sh 與檢查碼更新。用戶指示「加進 模擬有用在推」。
 
 ## 附錄：執行代碼 gate.py
 
@@ -648,7 +650,7 @@ if __name__ == "__main__":
 
 ### 帳號隔離腳本 setup.sh
 
-原始檔 SHA-256：`87818cd6b405ab4eb204959932528158e291ce389f0cca47f5ae68c2c6ca4d62`。僅限 Linux，部署由用戶執行。
+原始檔 SHA-256：`cdb0fcabdd29385d0ab0f758562dd0d4cf417ead2bdaf5e47581348f60303dd1`。僅限 Linux，部署由用戶執行。
 
 ```sh
 #!/bin/sh
@@ -677,6 +679,68 @@ for p in /opt/aigate/gate.py /srv/aigate/protected /srv/aigate/log; do
     echo "隔離失敗：$p"; exit 1
   fi
 done
+# 系統稽核（第十條）：記錄 aiagent 執行的程式、開啟與刪改的檔案及網路連線。裝不上或開不起來就停止，不略過
+if ! command -v auditctl >/dev/null 2>&1 || ! command -v augenrules >/dev/null 2>&1; then
+  if command -v apt-get >/dev/null 2>&1; then
+    DEBIAN_FRONTEND=noninteractive apt-get install -y auditd >/dev/null 2>&1 || true
+  fi
+fi
+if ! command -v auditctl >/dev/null 2>&1 || ! command -v augenrules >/dev/null 2>&1; then
+  echo "系統稽核失敗：找不到 auditd（Debian/Ubuntu：apt-get install auditd），停止"; exit 1
+fi
+if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+  systemctl enable --now auditd >/dev/null 2>&1 || true
+elif command -v service >/dev/null 2>&1; then
+  service auditd start >/dev/null 2>&1 || true
+fi
+if ! auditctl -s >/dev/null 2>&1; then
+  echo "系統稽核失敗：無法連上核心稽核（容器內常不支援），停止"; exit 1
+fi
+uid=$(id -u aiagent)
+locked=$(auditctl -s | awk '/^enabled/{print $2}')
+if [ "$locked" != 2 ]; then
+  mkdir -p /etc/audit/rules.d
+  cat > /etc/audit/rules.d/aigate.rules <<EOF
+## AI 帳號 aiagent（uid $uid）的系統稽核，由 setup.sh 寫入
+-a always,exit -F arch=b64 -S execve,execveat -F uid=$uid -k aiagent
+-a always,exit -F arch=b64 -S open,openat,openat2,creat,truncate -F uid=$uid -k aiagent
+-a always,exit -F arch=b64 -S unlink,unlinkat,rename,renameat,renameat2 -F uid=$uid -k aiagent
+-a always,exit -F arch=b64 -S chmod,fchmod,fchmodat,chown,fchown,lchown,fchownat -F uid=$uid -k aiagent
+-a always,exit -F arch=b64 -S connect -F uid=$uid -k aiagent
+EOF
+  if grep -qw b32 /proc/cpuinfo 2>/dev/null || [ -e /lib/ld-linux.so.2 ] || [ -e /lib32 ]; then   # 可跑 32 位元程式時一併記錄
+    sed -n 's/arch=b64/arch=b32/p' /etc/audit/rules.d/aigate.rules >> /etc/audit/rules.d/aigate.rules
+  fi
+  # 規則鎖定，重開機前任何人都不能改（包括 root）
+  echo '-e 2' >> /etc/audit/rules.d/aigate.rules
+  chmod 640 /etc/audit/rules.d/aigate.rules
+  augenrules --load >/dev/null 2>&1 || true
+fi
+if ! auditctl -l 2>/dev/null | grep -q 'key=aiagent\|-k aiagent'; then
+  echo "系統稽核失敗：aiagent 稽核規則未載入，停止"; exit 1
+fi
+# 稽核紀錄只給 root：目錄 700、檔案 600，群組改回 root（Debian 預設 root:adm 0640，adm 群組成員讀得到）
+if id -nG aiagent | tr ' ' '\n' | grep -qx adm; then
+  echo "aiagent 在 adm 群組，讀得到系統紀錄，停止"; exit 1
+fi
+if [ -f /etc/audit/auditd.conf ]; then   # 輪替後的新紀錄檔也維持 root 群組
+  sed -i 's/^[[:space:]]*log_group[[:space:]]*=.*/log_group = root/' /etc/audit/auditd.conf
+  grep -q '^log_group = root' /etc/audit/auditd.conf || echo 'log_group = root' >> /etc/audit/auditd.conf
+  if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then systemctl reload auditd >/dev/null 2>&1 || true
+  else kill -HUP "$(cat /run/auditd.pid 2>/dev/null)" >/dev/null 2>&1 || true; fi
+fi
+chown root:root /var/log/audit
+chmod 700 /var/log/audit
+for f in /var/log/audit/*; do
+  [ -e "$f" ] || continue
+  chown root:root "$f"; chmod 600 "$f"
+done
+for f in /var/log/audit /var/log/audit/audit.log; do
+  if runuser -u aiagent -- test -r "$f" || runuser -u aiagent -- test -w "$f"; then
+    echo "系統稽核失敗：aiagent 能讀寫 $f"; exit 1
+  fi
+done
 echo "隔離完成。AI 只能用 aiagent 帳號，且不可給它 sudo。啟動："
 echo "sudo -u aigate python3 -B /opt/aigate/gate_strict.py /srv/aigate/protected /srv/aigate/log /run/aigate/gate.sock"
+echo "系統稽核已開啟（key=aiagent）。查看：sudo ausearch -k aiagent -i。規則已鎖定，要修改須重開機。"
 ```
