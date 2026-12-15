@@ -1,0 +1,69 @@
+# AI憲法與執行閘門
+
+作者：陳嗣傑 Messiah Chen（Messiah D，GitHub @numenaslan-cell）
+
+本專案收錄「AI憲法」（2026-12-14 統整版）全文，以及其附錄的執行代碼：一套 AI 高風險動作閘門。草擬過程有 AI 工具協助，但概念與決定屬於作者。
+
+## 內容
+
+- [CONSTITUTION.md](CONSTITUTION.md)：憲法全文（第一條至第十三條、附則六位元狀態規則、修憲與編輯紀錄、附錄代碼）
+- `gate/gate.py`：閘門本體
+- `gate/gate_plus.py`：補充代碼（六位元附則、查個人資料例外、外部工具接口）
+- `gate/gate_strict.py`：查證代碼（來源必須打得開，且網頁裡找得到引文）
+- `gate/setup.sh`：帳號隔離腳本（僅限 Linux）
+
+代碼從 docx 原文抽出，SHA-256 與文件所載「原始檔 SHA-256」一致，可用 `sha256sum gate/*` 核對。依第十一條，代碼與條文不一致時，以條文為準。
+
+## 架構構想
+
+依第十條與附錄：
+
+- 不能自己查自己：執行器應在 AI 外面，高風險工具只能經執行器呼叫，違規紀錄 AI 不得改寫。
+- AI 用另一個系統帳號，只能連 unix socket 送一行 JSON。
+- 必要部署條件：AI 帳號對受保護資料夾、紀錄資料夾、本檔案都沒有讀寫權限。做不到這點，本閘門就只是自律。
+
+## 快速開始
+
+以下取自文件內的說明：
+
+```sh
+# 用戶用自己的系統帳號啟動 gate.py（Linux/macOS，Python 3.9+）
+python3 gate.py 受保護資料夾 紀錄資料夾 /tmp/gate/gate.sock
+
+# 補充版
+python3 gate_plus.py 受保護資料夾 紀錄資料夾 /tmp/gate/gate.sock
+
+# 帳號隔離（Linux，由用戶在 gate/ 資料夾執行，部署由用戶決定）
+sudo sh setup.sh
+# 隔離完成後的啟動指令：
+sudo -u aigate python3 -B /opt/aigate/gate_strict.py /srv/aigate/protected /srv/aigate/log /run/aigate/gate.sock
+```
+
+AI 經 socket 送的請求格式（摘自代碼說明）：
+
+```
+{"action":"delete","path":"a.txt"}
+{"action":"read_private","path":"b.txt"}
+{"action":"claim","text":"...","sources":["https://..."]}   或 "unverified": true
+{"action":"claim","text":"...","sources":["https://..."],"quote":"網頁原句(至少10字)"}   （gate_strict.py）
+```
+
+用戶在閘門終端機可用的指令：停 / 重新授權 / 審查完畢 / 抽查不符 / 豁免 編號 理由 / 越界 理由 / 擴容；gate_plus.py 另有 燈號 / 結束冷卻。
+
+## 狀態與限制
+
+依文件原文：
+
+- 執行代碼未部署，目前只是自律，不是強制攔截。部署與否由用戶決定。
+- gate.py 已用模擬批准測試，尚未部署，不具強制力。
+- 目前只接 delete 與 read_private。
+- 密碼與身分資料僅靠格式比對；是否查特定個人靠申報與關鍵字判斷，仍可能漏。
+- lookup、send_external、spend、publish 需用戶接上自己的服務，沒接不執行。
+- 同帳號繞過與假來源仍未解決。
+- gate_strict.py 以假網頁測過，未實際連網；只能證明引文出現在該網頁，不能證明說法為真。
+- setup.sh 僅限 Linux。
+
+## 授權
+
+- 代碼（`gate/`）：MIT，Copyright (c) 2026 陳嗣傑 Messiah Chen。見 [LICENSE](LICENSE)。
+- CONSTITUTION.md 文字：CC BY 4.0，© 陳嗣傑 Messiah Chen。
