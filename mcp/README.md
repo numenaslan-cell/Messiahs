@@ -30,7 +30,15 @@ lookup、send_external、spend、publish 送給 gate.py 時是 gate.py 不認得
 
 ## 安裝與啟動
 
-閘門的 socket 只接受 aiagent 帳號的連線，所以 MCP 伺服器必須以 aiagent 身分執行。setup.sh 不會安裝本伺服器，由用戶自行放入：
+建議直接使用 repo 根目錄的一鍵安裝腳本（會自動執行 `gate/setup.sh`、放入 `/opt/aigate/mcp_gate.py`、為你的桌面使用者建立最小權限 `/etc/sudoers.d/aigate-mcp` 並以 `visudo -cf` 驗證，同時印出 Claude Desktop 與 Cursor 的設定）：
+
+```sh
+sudo ./install.sh install --mcp-user <你的使用者名稱>
+sudo ./install.sh doctor
+./install.sh mcp-config
+```
+
+若要手動安裝，閘門的 socket 只接受 aiagent 帳號的連線，所以 MCP 伺服器必須以 aiagent 身分執行：
 
 ```sh
 sudo install -o root -g root -m 644 mcp/mcp_gate.py /opt/aigate/mcp_gate.py

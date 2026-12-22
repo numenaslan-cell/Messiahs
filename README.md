@@ -9,6 +9,9 @@
 ## 內容
 
 - [CONSTITUTION.md](CONSTITUTION.md)：憲法全文（第一條至第十四條、附則六位元狀態規則、修憲與編輯紀錄、附錄代碼）
+- `install.sh`：一鍵安裝與管理腳本（Linux），整合 `gate/setup.sh`、MCP 伺服器安裝、最小權限 `/etc/sudoers.d/aigate-mcp`（`visudo` 驗證）、`doctor` 自我檢查、Claude Desktop／Cursor 設定輸出與 `uninstall`
+- `demo/install-test.sh`：`install.sh` 端對端測試（在 demo VM 內以 root 執行）
+- `Dockerfile`／`docker-compose.yml`：Docker 快速試用映像（僅供零主機改動試用，見下方安全邊界說明）
 - `gate/gate.py`：閘門本體
 - `gate/gate_plus.py`：補充代碼（六位元附則、查個人資料例外、外部工具接口）
 - `gate/gate_strict.py`：查證代碼（來源查證已併入 gate.py，本檔保留相容，行為與 gate_plus.py 相同）
@@ -31,7 +34,44 @@
 
 ## 快速開始
 
-以下取自文件內的說明：
+### 1. 原生 Linux 一鍵安裝（完整 OS 隔離 + MCP）
+
+```sh
+# 一步完成：執行 gate/setup.sh、安裝 mcp_gate.py 與 aigate-start、
+# 並為目前透過 sudo 執行的使用者建立最小權限 /etc/sudoers.d/aigate-mcp（以 visudo 驗證）
+sudo ./install.sh install
+
+# 如需指定閘門模式（預設 gate_plus，相容 MCP 全部 7 個工具；若選 gate 須在 AI 工具停用未支援的工具）
+# 或指定桌面使用者：
+sudo ./install.sh install --gate gate_plus --mcp-user <你的使用者名稱>
+
+# 在專用終端機啟動閘門（批准高風險行動都在這個視窗輸入）：
+sudo aigate-start
+
+# 自我檢查（帳號鎖定、root 專用紀錄／金鑰、setuid ACL、auditd、visudo、MCP initialize/tools-list）：
+sudo ./install.sh doctor
+
+# 隨時重新印出 Claude Desktop 與 Cursor 的 MCP 設定（不需 root）：
+./install.sh mcp-config
+
+# 移除安裝（預設保留 /srv/aigate 紀錄與受保護資料；加 --purge-data 才一併刪除）：
+sudo ./install.sh uninstall
+```
+
+### 2. Docker 快速試用（macOS / Windows / Linux 零主機改動）
+
+```sh
+# 啟動互動閘門視窗（試用用，批准高風險行動都在這裡輸入）
+docker compose run --rm --name messiahs-gate aigate
+
+# 另開終端機，以容器內的 aiagent 身分測試 MCP 伺服器
+printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}\n' \
+  | docker exec -i messiahs-gate /usr/local/bin/ai-run python3 -B /opt/aigate/mcp_gate.py
+```
+
+Docker 安全邊界說明：容器模式僅在容器內部做帳號隔離，**不含**核心 `auditd` 稽核與 `chattr +a` 只能附加紀錄保護，也無法約束容器外的 AI 工具，僅適合作為快速試用或容器內 MCP 實驗。要獲得主機層級的作業系統強制隔離，必須在 Linux 主機上執行 `sudo ./install.sh install`。
+
+### 3. 手動指令（取自原文件說明）
 
 ```sh
 # 用戶用自己的系統帳號啟動 gate.py（Linux/macOS，Python 3.9+）
@@ -98,6 +138,6 @@ AI 經 socket 送的請求格式（摘自代碼說明）：
 
 ## 授權
 
-- 程式（`gate/`、`mcp/`）：PolyForm Noncommercial 1.0.0（非商業用途免費；商業使用請聯絡作者取得授權，聯絡方式：GitHub @numenaslan-cell）。見 [LICENSE](LICENSE)。
+- 程式（`gate/`、`mcp/`、`install.sh`）：PolyForm Noncommercial 1.0.0（非商業用途免費；商業使用請聯絡作者取得授權，聯絡方式：GitHub @numenaslan-cell）。見 [LICENSE](LICENSE)。
 - 憲法文字（CONSTITUTION.md）：CC BY-NC 4.0，© 2026 陳嗣傑 Messiah Chen。見 [LICENSE-TEXT.md](LICENSE-TEXT.md)。
 - 2026-12-15 前以 MIT／CC BY 4.0 發布的版本（commit d9abaa0 及之前）仍依原授權。

@@ -11,6 +11,9 @@ The constitution text itself is in Chinese ([CONSTITUTION.md](CONSTITUTION.md)).
 ## Contents
 
 - [CONSTITUTION.md](CONSTITUTION.md): full text of the constitution (Articles 1 to 14, supplementary six-bit state rules, amendment and editing log, appendix code)
+- `install.sh`: one-command Linux installer and manager wrapping `gate/setup.sh`, installing `mcp_gate.py`, creating a tightly scoped `/etc/sudoers.d/aigate-mcp` (validated with `visudo`), running `doctor` checks, printing Claude Desktop / Cursor MCP configs, and `uninstall`
+- `demo/install-test.sh`: end-to-end test for `install.sh` (run as root inside the demo VM)
+- `Dockerfile` / `docker-compose.yml`: zero-host-touch Docker tryout image (for quick evaluation only; see security boundary below)
 - `gate/gate.py`: the gate itself
 - `gate/gate_plus.py`: supplementary code (six-bit supplementary rules, exception for looking up personal data, interface for external tools)
 - `gate/gate_strict.py`: verification code (source verification has been moved into gate.py; this file is kept for compatibility and behaves the same as gate_plus.py)
@@ -32,7 +35,44 @@ Based on Article 10 and the appendix:
 
 ## Quick start
 
-Taken from the notes in the files:
+### 1. Native Linux one-command install (full OS isolation + MCP)
+
+```sh
+# One command: runs gate/setup.sh, installs mcp_gate.py and aigate-start,
+# and creates a tightly scoped /etc/sudoers.d/aigate-mcp for the invoking sudo user (validated via visudo)
+sudo ./install.sh install
+
+# Optional: choose gate mode (default: gate_plus for all 7 MCP tools; if choosing gate, disable unsupported tools in the AI client)
+# or specify the desktop user explicitly:
+sudo ./install.sh install --gate gate_plus --mcp-user <your-username>
+
+# Start the gate in a dedicated terminal (all high-risk approvals happen here):
+sudo aigate-start
+
+# Run self-checks (locked accounts, root-only log/key, setuid ACLs, auditd, visudo, MCP initialize/tools-list):
+sudo ./install.sh doctor
+
+# Print ready-to-paste Claude Desktop and Cursor MCP configs (no root required):
+./install.sh mcp-config
+
+# Uninstall (preserves /srv/aigate logs and protected files by default; add --purge-data to remove them):
+sudo ./install.sh uninstall
+```
+
+### 2. Docker quick tryout (macOS / Windows / Linux, zero host changes)
+
+```sh
+# Start the interactive gate terminal inside the container
+docker compose run --rm --name messiahs-gate aigate
+
+# In another terminal, test the MCP server as aiagent inside the container
+printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}\n' \
+  | docker exec -i messiahs-gate /usr/local/bin/ai-run python3 -B /opt/aigate/mcp_gate.py
+```
+
+Docker security boundary: container mode isolates only inside the container. It does **not** include kernel `auditd` auditing or `chattr +a` append-only log protection, and cannot restrict AI tools running outside the container. Use it for quick evaluation or containerized MCP tryout only; native Linux installation via `sudo ./install.sh install` is required to enforce host-level OS isolation.
+
+### 3. Manual commands (from the original file notes)
 
 ```sh
 # The user starts gate.py with their own system account (Linux/macOS, Python 3.9+)
@@ -103,6 +143,6 @@ mcp/mcp_gate.py is an MCP server (stdio, Python standard library only). It lets 
 
 ## License
 
-- Code (`gate/` and `mcp/`): PolyForm Noncommercial 1.0.0 (free for noncommercial use; commercial use requires a separate license from the author — contact the author, GitHub @numenaslan-cell). See [LICENSE](LICENSE).
+- Code (`gate/`, `mcp/` and `install.sh`): PolyForm Noncommercial 1.0.0 (free for noncommercial use; commercial use requires a separate license from the author — contact the author, GitHub @numenaslan-cell). See [LICENSE](LICENSE).
 - Constitution text (CONSTITUTION.md): CC BY-NC 4.0, © 2026 陳嗣傑 Messiah Chen. Commercial use requires a separate license from the author — contact the author. See [LICENSE-TEXT.md](LICENSE-TEXT.md).
 - Versions published under MIT / CC BY 4.0 before 2026-12-15 (commit d9abaa0 and earlier) remain under their original licenses.
