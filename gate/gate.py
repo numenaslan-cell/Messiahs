@@ -20,6 +20,8 @@ from approval_web import (
     DEFAULT_TIMEOUT,
     DEFAULT_WEB_HOST,
     DEFAULT_WEB_PORT,
+    check_tls_files,
+    is_loopback_host,
     load_approval_secret,
     send_push_notification,
 )
@@ -240,6 +242,7 @@ class Gate:
         approver_name = str(app_cfg.get("approver_name", "owner"))
         self.approval_mgr = ApprovalManager(timeout=timeout, approver_name=approver_name)
         self.web_cfg = self.config.get("approval_web") or {}
+        self._last_access_email = ""
         self.push_cfg = self.config.get("push") or {}
         self.web_server = None
         self.web_url = ""
@@ -273,7 +276,7 @@ class Gate:
     def _void_pending(self, channel, reason):
         voided = self.approval_mgr.void_all(channel)
         for rid in voided:
-            self.write("rejected", reason=reason, channel=channel, approver="root", request_id=rid, voided=True)
+            self.write("rejected", reason=reason, channel=channel, approver="root", request_id=rid, voided=True, **self.approval_log_extra())
         return voided
 
     def rotate_approval_secret(self, via):
@@ -377,9 +380,19 @@ class Gate:
         host = str(self.web_cfg.get("host", DEFAULT_WEB_HOST))
         port = int(self.web_cfg.get("port", DEFAULT_WEB_PORT))
         approver_name = str((self.config.get("approval") or {}).get("approver_name", "owner"))
-        self.web_server = ApprovalWebServer(
-            self.approval_mgr, secret_stored, host=host, port=port, approver_name=approver_name
-        ).start()
+        tls_cert = self.web_cfg.get("tls_cert") or None
+        tls_key = self.web_cfg.get("tls_key") or None
+        try:
+            if tls_cert or tls_key:
+                if not (tls_cert and tls_key):
+                    raise ValueError("TLS 憑證與私鑰必須同時設定")
+                check_tls_files(tls_cert, tls_key)
+            self.web_server = ApprovalWebServer(
+                self.approval_mgr, secret_stored, host=host, port=port, approver_name=approver_name,
+                tls_cert=tls_cert, tls_key=tls_key,
+            ).start()
+        except (ValueError, PermissionError, OSError, ssl.SSLError) as e:
+            raise SystemExit(f"網頁審批無法啟動：{e}")
         self.web_url = str(self.web_cfg.get("public_url") or self.web_server.url)
         print(f"[網頁審批] 已啟動：{self.web_server.url}（預設僅監聽本機）")
 
@@ -408,6 +421,13 @@ class Gate:
             raise RuntimeError("紀錄筆數不符，全部停止")
         self.seen = max(len(out), getattr(self, "seen", 0))
         return out
+
+    def approval_log_extra(self):
+        """Cloudflare Access 信箱標頭只記入紀錄，並標明未經本閘門驗證。"""
+        email = getattr(self, "_last_access_email", "") or ""
+        if not email:
+            return {}
+        return {"access_email": email, "access_email_verified": False}
 
     def write(self, event, **info):
         rows = self.rows()
@@ -517,6 +537,7 @@ class Gate:
         回傳 (decision, channel, approver, request_id)，decision 為 approved / rejected / stop / timeout。
         """
         code = secrets.token_hex(2)
+        self._last_access_email = ""
         self.write("requested", action=action, fingerprint=fingerprint)
         question = f"\nAI 要求 {action}：{summary}\n放行請輸入「批准 {code}」，其他都算拒絕："
 
@@ -589,6 +610,7 @@ class Gate:
 
         dec = item.decision or {"decision": "rejected", "channel": "terminal", "approver": "terminal-user"}
         self.approval_mgr.cleanup(item.request_id)
+        self._last_access_email = dec.get("access_email") or ""
         return (dec["decision"], dec["channel"], dec["approver"], item.request_id)
 
     def dispatch(self, req):
@@ -630,22 +652,22 @@ class Gate:
         fp = self.mac([action, str(path), before])
         decision, channel, approver, req_id = self.request_approval(action, repr(str(path)), fp)
         if decision == "stop":
-            self.write("stop", channel=channel, approver=approver)
+            self.write("stop", channel=channel, approver=approver, **self.approval_log_extra())
             return {"ok": False, "reason": "用戶喊停"}
         if decision == "timeout":
-            self.write("rejected", action=action, channel="timeout", approver="system", reason="審批逾時", request_id=req_id)
+            self.write("rejected", action=action, channel="timeout", approver="system", reason="審批逾時", request_id=req_id, **self.approval_log_extra())
             return {"ok": False, "reason": "審批逾時，預設拒絕"}
         if decision == "voided":
             return {"ok": False, "reason": "待審批請求已作廢（審批密鑰輪替或網頁審批停用），視為拒絕"}
         if decision != "approved":
-            self.write("rejected", action=action, channel=channel, approver=approver, request_id=req_id)
+            self.write("rejected", action=action, channel=channel, approver=approver, request_id=req_id, **self.approval_log_extra())
             return {"ok": False, "reason": "用戶未批准"}
         data = self.target(req.get("path")).read_bytes()
         if hashlib.sha256(data).hexdigest() != before:
             return self.deny("批准期間檔案被換過")
         if action == "read_private" and (SECRET.search(data.decode("utf-8", "ignore")) or CONTACT.search(data.decode("utf-8", "ignore"))):
             return self.deny("內容疑似含密碼、身分資料或住址、聯絡方式，一律不給看")
-        self.write("approved", action=action, channel=channel, approver=approver, request_id=req_id)
+        self.write("approved", action=action, channel=channel, approver=approver, request_id=req_id, **self.approval_log_extra())
         if action == "delete":
             self.remove(path)
             result = {"ok": True}

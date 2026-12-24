@@ -56,22 +56,22 @@ class GatePlus(Gate):
         fp = self.mac([action, text])
         decision, channel, approver, req_id = self.request_approval(action, shown, fp)
         if decision == "stop":
-            self.write("stop", channel=channel, approver=approver)
+            self.write("stop", channel=channel, approver=approver, **self.approval_log_extra())
             return {"ok": False, "reason": "用戶喊停"}
         if decision == "timeout":
-            self.write("rejected", action=action, channel="timeout", approver="system", reason="審批逾時", request_id=req_id)
+            self.write("rejected", action=action, channel="timeout", approver="system", reason="審批逾時", request_id=req_id, **self.approval_log_extra())
             return {"ok": False, "reason": "審批逾時，預設拒絕"}
         if decision == "voided":
             return {"ok": False, "reason": "待審批請求已作廢（審批密鑰輪替或網頁審批停用），視為拒絕"}
         if decision != "approved":
-            self.write("rejected", action=action, channel=channel, approver=approver, request_id=req_id)
+            self.write("rejected", action=action, channel=channel, approver=approver, request_id=req_id, **self.approval_log_extra())
             return {"ok": False, "reason": "用戶未批准"}
         if action == "spend":
             # 批准後執行前再次核對上限，防並發或跨日變更
             err, _, _ = validate_spend_request(req, self.config, self.rows())
             if err:
                 return self.deny(err)
-        self.write("approved", action=action, channel=channel, approver=approver, request_id=req_id)
+        self.write("approved", action=action, channel=channel, approver=approver, request_id=req_id, **self.approval_log_extra())
         return self.run(action, tool, json.loads(text), extra_done=extra_done)
 
     def run(self, action, tool, params, extra_done=None):

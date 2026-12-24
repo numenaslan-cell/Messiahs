@@ -1,5 +1,9 @@
 # AI Constitution and Enforcement Gate
 
+[![CI](https://github.com/numenaslan-cell/Messiahs/actions/workflows/ci.yml/badge.svg)](https://github.com/numenaslan-cell/Messiahs/actions/workflows/ci.yml)
+
+Version: 1.0.0 (see [VERSION](VERSION) and [CHANGELOG.md](CHANGELOG.md))
+
 Author: Messiah Chen (Messiah D, GitHub @numenaslan-cell)
 
 [中文 README](README.md)
@@ -25,6 +29,9 @@ The constitution text itself is in Chinese ([CONSTITUTION.md](CONSTITUTION.md)).
 - `demo/adapter-test.sh`: pluggable adapter and `spend` cap end-to-end test (run as root inside the demo VM)
 - `demo/approval-web-test.sh`: web/mobile approval, anti-self-approval, anti-forgery, anti-replay, timeout, and push safety test (run as root inside the demo VM)
 - `demo/approval-rotate-test.sh`: approval-secret rotation and web-approval disabling test (run as root inside the demo VM)
+- `demo/remote-approval-test.sh`: remote phone approval path, TLS and non-loopback binding test (run as root inside the demo VM)
+- `demo/verify-checksums.sh`: checks the SHA-256 values in the CONSTITUTION.md appendix table (no root needed; also `./install.sh verify-checksums`)
+- `.github/workflows/ci.yml`: GitHub Actions CI
 - `demo/proxy-verify-test.sh`: proxy-aware source verification and private/loopback/link-local/redirect blocking test
 - [demo/](demo/README.md): demonstrates the gate and system auditing in a qemu virtual machine (demo-setup.sh builds it from scratch; demo-start.sh / demo-run.sh / demo-stop.sh start, run and shut it down)
 - [mcp/](mcp/README.md): MCP server (stdio, Python standard library only) that lets AI tools such as Claude Desktop and Cursor send actions to the gate through its Unix socket
@@ -152,6 +159,15 @@ From the source documents:
 - **Pluggable action adapters (`gate/adapters.py`)**: `send_external`, `spend`, and `publish` are disabled by default. Includes a generic HTTPS Webhook POST adapter with strict `allowed_hosts` allowlisting. `spend` requires explicit `amount` and `currency` plus `per_action_cap` and `daily_cap` (computed from tamper-evident `log.jsonl`); over-cap requests are denied immediately and never auto-approved.
 - **Web & mobile approval (`gate/approval_web.py`)**: served by the root gate process on `127.0.0.1:8787` by default. Uses root-only secret authentication + per-request one-time tokens to prevent `aiagent` self-approval, forgery, and replay. Approval timeouts default to rejection; logs record both approver and channel (`terminal` / `web` / `timeout`). Optional `ntfy` or webhook push notifications are off by default and never include secrets or tokens. Terminal approval continues to work; 豁免 (exemption), 恢復 (restore from 自我終結) and lifting any state (審查完畢 / 重新授權) remain terminal-only.
 - **Rotating the approval secret / disabling web approval (lost phone or leaked secret)**: root only; the AI account can neither trigger nor block it. Commands: `sudo ./install.sh rotate-approval-secret`, `sudo ./install.sh disable-web-approval`, or type 「輪替審批密鑰」 / 「停用網頁審批」 at the gate terminal. After rotation the old secret, old login sessions and old one-time tokens stop working immediately. Rotation or disabling immediately voids every pending approval request, and voided requests count as rejections; all of it is logged without the secret. The new secret is never printed; view it with `sudo cat /etc/aigate/approval.secret`. Terminal approval keeps working after web approval is disabled; re-enable with `sudo ./install.sh install --enable-web-approval`. Test: `demo/approval-rotate-test.sh`.
+- **Remote phone approval (recommended: Cloudflare Tunnel + Cloudflare Access)**: the approval page listens on `127.0.0.1` by default. The recommended path is a remotely managed, token-based `cloudflared` tunnel that publishes `http://127.0.0.1:8787` at a hostname you own, with a Cloudflare Access self-hosted application in front. Use a reusable Allow policy limited to your own email, and One-time PIN login. Access is only the outer layer: after it, approval still requires the root-only approval secret and that request's one-time token.
+  - `./install.sh cloudflare-tunnel --hostname <your-hostname>` prints those steps. It only prints instructions, never logs in to or changes your Cloudflare account, and never reads an API token. Account setup is yours. `sudo ./install.sh cloudflare-tunnel --hostname <your-hostname> --mark` only writes a local marker for the doctor check.
+  - `./install.sh remote-approval` prints the same recommended setup.
+  - After the tunnel is marked, `sudo ./install.sh doctor` checks that the approval page still binds `127.0.0.1` only.
+  - If a request carries `Cf-Access-Authenticated-User-Email`, the gate may record it in the audit log as `access_email`, marked `access_email_verified: false`. That header is not authentication and does not replace the approval secret.
+  - To make the gate itself listen on a non-loopback address, set `tls_cert` and `tls_key` under `approval_web` in `/etc/aigate/config.json` (owned by root, key 0600). Without TLS the gate refuses to start the approval page. Remote access still requires the root-only approval secret and is subject to the failed-attempt limit.
+  - Docs: [Cloudflare One](https://developers.cloudflare.com/cloudflare-one/), [create a tunnel and publish an application](https://developers.cloudflare.com/tunnel/get-started/), [tunnel tokens](https://developers.cloudflare.com/tunnel/reference/tunnel-tokens/), [Access self-hosted application](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/), [reusable Access policies](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/policy-management/), [One-time PIN](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/).
+  - Footnote: Tailscale serve can forward the local approval page inside your own tailnet, but it is not the recommended path. Do not use Tailscale funnel, which exposes the page to the public internet.
+  - Test: `demo/remote-approval-test.sh` (simulates the remote path inside the VM with an HTTPS reverse proxy using a self-signed certificate).
 - **Proxy-aware source verification (`gate/gate.py`)**: honors `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` (configurable in `source_verification`) while still blocking internal, private, loopback, and link-local targets after DNS resolution and across redirects.
 
 ## MCP server

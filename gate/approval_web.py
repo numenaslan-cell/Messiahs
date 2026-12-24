@@ -10,6 +10,9 @@
 - 「自我終結」的「恢復」指令不開放由網頁執行，僅限閘門終端機。
 """
 import hashlib
+import ipaddress
+import os
+import ssl
 import hmac
 import html
 import http.cookies
@@ -153,7 +156,7 @@ class ApprovalManager:
             item.event.set()
             return True
 
-    def resolve_web(self, request_id, token, decision, approver=None):
+    def resolve_web(self, request_id, token, decision, approver=None, access_email=None):
         """網頁審批決定。回傳 (http_status, message)。"""
         if decision not in ("approve", "reject", "stop"):
             return (400, "不支援的決定")
@@ -180,6 +183,11 @@ class ApprovalManager:
                 "channel": "web",
                 "approver": approver or self.approver_name,
             }
+            # 只作稽核註記。這個標頭不是驗證，不能取代審批密鑰或一次性權杖。
+            email = sanitize_access_email(access_email)
+            if email:
+                item.decision["access_email"] = email
+                item.decision["access_email_verified"] = False
             self._history.add(request_id)
             item.event.set()
             return (200, "已完成審批")
@@ -207,6 +215,16 @@ class ApprovalManager:
         return voided
 
 
+def push_target_allowed(url):
+    """推播只接受 https；http 只允許本機迴路，供本機測試接收端使用。"""
+    u = urllib.parse.urlsplit(url)
+    if u.scheme == "https" and u.hostname:
+        return True
+    if u.scheme == "http" and u.hostname in ("127.0.0.1", "localhost", "::1"):
+        return True
+    return False
+
+
 def send_push_notification(push_cfg, item, default_approval_url):
     """選用推播通知（ntfy 或通用 webhook）。預設關閉；絕不夾帶密鑰或一次性權杖。"""
     if not isinstance(push_cfg, dict) or push_cfg.get("enabled") is not True:
@@ -222,6 +240,8 @@ def send_push_notification(push_cfg, item, default_approval_url):
         try:
             if ptype == "ntfy":
                 base = str(push_cfg.get("url") or "https://ntfy.sh").rstrip("/")
+                if not push_target_allowed(base):
+                    return
                 topic = str(push_cfg.get("topic") or "").strip("/")
                 if not topic:
                     return
@@ -234,7 +254,7 @@ def send_push_notification(push_cfg, item, default_approval_url):
                 req = urllib.request.Request(target, data=body_text.encode("utf-8"), headers=headers, method="POST")
             elif ptype == "webhook":
                 target = str(push_cfg.get("url") or "")
-                if not target:
+                if not target or not push_target_allowed(target):
                     return
                 payload = json.dumps({
                     "event": "approval_requested",
@@ -323,12 +343,34 @@ a{{color:#60a5fa}}
 </body></html>"""
 
 
+def sanitize_access_email(value):
+    """整理 Cf-Access-Authenticated-User-Email，只留下可記錄的信箱字元。不作為身分驗證。"""
+    if not isinstance(value, str):
+        return ""
+    value = value.strip()
+    if not value or len(value) > 254 or "@" not in value:
+        return ""
+    allowed = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.!#$%&'*+/=?^_" + chr(96) + "{|}~@-")
+    if any(c not in allowed for c in value):
+        return ""
+    if value.count("@") != 1 or value.startswith("@") or value.endswith("@"):
+        return ""
+    return value
+
+
 class ApprovalWebServer:
     """閘門內建的網頁／手機審批伺服器（預設僅監聽 127.0.0.1）。"""
 
-    def __init__(self, manager, secret_stored, host=DEFAULT_WEB_HOST, port=DEFAULT_WEB_PORT, approver_name="owner"):
+    def __init__(self, manager, secret_stored, host=DEFAULT_WEB_HOST, port=DEFAULT_WEB_PORT, approver_name="owner",
+                 tls_cert=None, tls_key=None):
         if not secret_stored:
             raise ValueError("啟用網頁審批時必須設定 root 專屬審批密鑰")
+        if bool(tls_cert) != bool(tls_key):
+            raise ValueError("TLS 憑證與私鑰必須同時設定")
+        if not is_loopback_host(host) and not tls_cert:
+            raise ValueError("審批頁綁定非本機位址時必須設定 TLS 憑證與私鑰（tls_cert、tls_key），拒絕以明文對外提供")
+        self.tls = bool(tls_cert)
+        self.tls_cert, self.tls_key = tls_cert, tls_key
         self.manager = manager
         self.secret_stored = secret_stored
         self.host = host
@@ -342,7 +384,7 @@ class ApprovalWebServer:
 
     @property
     def url(self):
-        return f"http://{self.host}:{self.port}/"
+        return f"{'https' if self.tls else 'http'}://{self.host}:{self.port}/"
 
     def _rate_limited(self, ip):
         now = time.monotonic()
@@ -462,7 +504,7 @@ class ApprovalWebServer:
                     sec = (form.get("secret") or [""])[0]
                     if verify_secret(sec, outer.secret_stored):
                         sid = outer._new_session()
-                        cookie = f"aigate_session={sid}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_TTL}"
+                        cookie = f"aigate_session={sid}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_TTL}" + ("; Secure" if outer.tls else "")
                         self._send(303, "", extra_headers={"Location": "/", "Set-Cookie": cookie})
                         return
                     outer._record_fail(ip)
@@ -492,7 +534,10 @@ class ApprovalWebServer:
                         req_id = (form.get("request_id") or [""])[0]
                         token = (form.get("token") or [""])[0]
                         decision = (form.get("decision") or [""])[0]
-                    st, res_msg = outer.manager.resolve_web(req_id, token, decision, approver=outer.approver_name)
+                    access_email = self.headers.get("Cf-Access-Authenticated-User-Email", "")
+                    st, res_msg = outer.manager.resolve_web(
+                        req_id, token, decision, approver=outer.approver_name, access_email=access_email
+                    )
                     if path == "/api/decide":
                         self._send(st, json.dumps({"ok": st == 200, "reason": res_msg}, ensure_ascii=False),
                                    "application/json; charset=utf-8")
@@ -502,6 +547,11 @@ class ApprovalWebServer:
                 self._send(404, "Not Found", "text/plain; charset=utf-8")
 
         self._server = http.server.ThreadingHTTPServer((self.host, self.port), Handler)
+        if self.tls:
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+            ctx.load_cert_chain(certfile=self.tls_cert, keyfile=self.tls_key)
+            self._server.socket = ctx.wrap_socket(self._server.socket, server_side=True)
         self.port = self._server.server_address[1]
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()
@@ -524,3 +574,33 @@ class ApprovalWebServer:
             self._server.shutdown()
             self._server.server_close()
             self._server = None
+
+
+def is_loopback_host(host):
+    """只有 localhost 或迴路 IP（127.0.0.0/8、::1）算本機。主機名稱不做 DNS 解析，一律視為非本機。"""
+    h = str(host or "").strip().lower()
+    if h == "localhost":
+        return True
+    try:
+        ip = ipaddress.ip_address(h.strip("[]"))
+    except ValueError:
+        return False
+    if getattr(ip, "ipv4_mapped", None) is not None:
+        ip = ip.ipv4_mapped
+    return ip.is_loopback
+
+
+def check_tls_files(cert, key):
+    """TLS 憑證須為 root 所有且不可讓他人寫入；私鑰須為 root 專屬（0600）。"""
+    for p, private in ((cert, False), (key, True)):
+        path = Path(p)
+        if path.is_symlink() or not path.is_file():
+            raise PermissionError(f"TLS 檔案不存在或是符號連結：{p}")
+        st = path.stat()
+        if os.geteuid() == 0 and st.st_uid != 0:
+            raise PermissionError(f"TLS 檔案必須歸 root 所有：{p}")
+        mode = st.st_mode & 0o777
+        if private and mode & 0o077:
+            raise PermissionError(f"TLS 私鑰權限過寬，必須為 0600：{p}")
+        if not private and mode & 0o022:
+            raise PermissionError(f"TLS 憑證不可讓群組或其他人寫入：{p}")

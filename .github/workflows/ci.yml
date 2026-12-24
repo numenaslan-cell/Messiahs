@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 語法檢查（Python 與 shell）
+        run: |
+          python3 -m py_compile gate/*.py mcp/*.py
+          bash -n install.sh
+          sh -n gate/setup.sh
+          for f in demo/*-test.sh demo/verify-checksums.sh; do bash -n "$f"; done
+
+      - name: 附錄 SHA-256 核對
+        run: ./install.sh verify-checksums
+
+      - name: 代理感知來源查證與私有 IP 封鎖測試
+        run: GATE_DIR="$PWD/gate" bash demo/proxy-verify-test.sh
+
+      - name: 安裝（setup.sh 帳號隔離與系統稽核、install.sh）
+        run: sudo ./install.sh install --mcp-user "$USER" --yes
+
+      - name: 外部轉接器與花費上限測試
+        run: sudo bash demo/adapter-test.sh
+
+      - name: MCP 伺服器端對端測試
+        run: sudo bash demo/mcp-test.sh
+
+      - name: 來源查證測試（MODE=local）
+        run: sudo env MODE=local bash demo/verify-test.sh
+
+      - name: 網頁審批、密鑰輪替與遠端審批測試
+        run: |
+          sudo bash demo/approval-web-test.sh
+          sudo bash demo/approval-rotate-test.sh
+          sudo bash demo/remote-approval-test.sh
+
+      - name: 同帳號繞過測試
+        run: sudo bash demo/bypass-test.sh
+
+      # 未在 CI 執行：
+      # - demo/install-test.sh：結尾會 uninstall，auditd 規則已鎖定（-e 2），重跑需要重開機，放在 demo VM 內執行。
+      # - gate_test_root.py：不在本 repo 內（測試輔助檔），放在 demo VM 內執行。
+      # - Docker 映像：另以 docker build 驗證，不在此工作流程內。
+
+  semgrep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container:
+      image: semgrep/semgrep:1.190.0
+    steps:
+      - uses: actions/checkout@v4
+      - name: Semgrep（不需帳號）
+        run: semgrep scan --config p/python --config p/security-audit --config r/bash --severity ERROR --metrics=off

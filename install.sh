@@ -7,6 +7,9 @@
 #   sudo ./install.sh uninstall [--yes] [--purge-data]
 #   sudo ./install.sh rotate-approval-secret
 #   sudo ./install.sh disable-web-approval
+#        ./install.sh remote-approval [--method cloudflare|tailscale|all]
+#        ./install.sh cloudflare-tunnel --hostname HOST [--mark]
+#        ./install.sh verify-checksums
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -60,6 +63,17 @@ Messiahs 一鍵安裝與管理腳本（Linux）
       停用網頁／手機審批（設定檔 approval_web.enabled 改為 false）。閘門執行中時會關閉審批頁，
       所有待審批請求作廢並視為拒絕，並寫入閘門紀錄。終端機審批不受影響。
       同樣的操作也可在閘門終端機輸入「停用網頁審批」。
+
+  ./install.sh remote-approval [--method cloudflare|tailscale|all]
+      印出用手機從外面連到審批頁的做法。建議 Cloudflare Tunnel 加 Cloudflare Access。不需 root。
+      只印出說明與設定範例，不會登入或修改你的 Cloudflare 帳號，帳號登入由你自己完成。
+
+  ./install.sh cloudflare-tunnel --hostname HOST [--mark]
+      印出以權杖執行的遠端管理 Cloudflare Tunnel，以及前面加上 Cloudflare Access 的步驟。
+      只印說明，不會登入 Cloudflare，也不讀取任何 API 權杖。--mark 需 root，寫入標記供 doctor 檢查審批頁是否仍只監聽本機。
+
+  ./install.sh verify-checksums
+      核對 CONSTITUTION.md 附錄表格的 SHA-256 與 gate/ 內執行代碼檔案是否一致，不需 root。
 EOF
 }
 
@@ -578,6 +592,32 @@ cmd_doctor() {
     warn "閘門目前未執行（這在剛安裝完是正常的；請在專用終端機執行：sudo aigate-start）"
   fi
 
+
+  # 8b. Cloudflare Tunnel 啟用時，審批頁仍只監聽本機
+  local tunnel_on=0
+  if [ -f "$CONF_DIR/cloudflare-tunnel.enabled" ] || pgrep -x cloudflared >/dev/null 2>&1; then
+    tunnel_on=1
+  fi
+  if [ "$tunnel_on" = 1 ]; then
+    local web_host web_port listen_bad=0 listeners
+    web_host="$(python3 -c 'import json,sys; print((json.load(open(sys.argv[1])).get("approval_web") or {}).get("host", "127.0.0.1"))' "$JSON_CONF" 2>/dev/null || echo "")"
+    web_port="$(python3 -c 'import json,sys; print(int((json.load(open(sys.argv[1])).get("approval_web") or {}).get("port", 8787)))' "$JSON_CONF" 2>/dev/null || echo 8787)"
+    case "$web_host" in
+      127.0.0.1|localhost|::1) ;;
+      *) listen_bad=1 ;;
+    esac
+    if command -v ss >/dev/null 2>&1; then
+      listeners="$(ss -ltnH 2>/dev/null | awk -v p=":$web_port" '$4 ~ p"$" {print $4}')"
+      if [ -n "$listeners" ] && printf '%s\n' "$listeners" | grep -vqE '^(127\.0\.0\.1|\[::1\]):'; then
+        listen_bad=1
+      fi
+    fi
+    if [ "$listen_bad" = 0 ]; then
+      pass "Cloudflare Tunnel 已標記或 cloudflared 執行中，審批頁仍只綁定本機（$web_host:$web_port）"
+    else
+      fail "Cloudflare Tunnel 啟用時，審批頁必須只監聽 127.0.0.1（目前 host=$web_host）"
+    fi
+  fi
   echo "DOCTOR SUMMARY pass=$P warn=$W fail=$F"
   [ "$F" = 0 ]
 }
@@ -696,6 +736,113 @@ cmd_disable_web_approval() {
   echo "     終端機審批不受影響。重新啟用：sudo $REPO_DIR/install.sh install --enable-web-approval"
 }
 
+cmd_remote_approval() {
+  local method="cloudflare"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --method) method="${2:-}"; shift 2 ;;
+      -h|--help) usage; exit 0 ;;
+      *) echo "未知選項：$1" >&2; exit 1 ;;
+    esac
+  done
+  case "$method" in cloudflare|tailscale|all) ;; *) echo "錯誤：--method 只能是 cloudflare、tailscale 或 all" >&2; exit 1 ;; esac
+  if [ "$method" = tailscale ]; then
+    cat <<'EOF'
+Tailscale 只作為附註，不是建議做法。建議改用：
+  ./install.sh cloudflare-tunnel --hostname <你的主機名稱>
+若仍要在自己的 tailnet 內使用，請用 tailscale serve 轉到 127.0.0.1 的審批頁，不要用會公開到網際網路的 tailscale funnel。
+審批仍須輸入 root 專屬審批密鑰。本指令不會登入或修改 Tailscale 帳號。
+EOF
+    return 0
+  fi
+  cmd_cloudflare_tunnel --hostname "<你的主機名稱>"
+}
+
+valid_hostname() {
+  local h="$1"
+  [[ "$h" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$ ]]
+}
+
+cmd_cloudflare_tunnel() {
+  local host="" mark=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --hostname) host="${2:-}"; shift 2 ;;
+      --mark) mark=1; shift ;;
+      -h|--help) usage; exit 0 ;;
+      *) echo "未知選項：$1" >&2; exit 1 ;;
+    esac
+  done
+  [ -n "$host" ] || { echo "用法：./install.sh cloudflare-tunnel --hostname <你的主機名稱> [--mark]" >&2; exit 1; }
+  if [ "$host" != "<你的主機名稱>" ] && ! valid_hostname "$host"; then
+    echo "錯誤：主機名稱格式不正確：$host" >&2
+    exit 1
+  fi
+  local port=8787
+  if [ -f "$JSON_CONF" ] && command -v python3 >/dev/null 2>&1; then
+    port="$(python3 -c 'import json,sys; print(int((json.load(open(sys.argv[1])).get("approval_web") or {}).get("port", 8787)))' "$JSON_CONF" 2>/dev/null || echo 8787)"
+  fi
+  cat <<EOF
+===== 建議做法：Cloudflare Tunnel + Cloudflare Access =====
+審批頁預設只監聽 127.0.0.1:$port。用遠端管理、以權杖執行的 cloudflared 通道，
+把本機審批頁發布到你自己的主機名稱，並在前面加上 Cloudflare Access。
+Access 是外層；通過 Access 之後，仍須輸入 root 專屬審批密鑰，並使用該筆請求的一次性權杖。
+本指令只印出說明，不會登入或修改你的 Cloudflare 帳號，也不會讀取環境變數裡的 API 權杖。
+帳號設定由你自己完成。通道權杖不要寫進 repo、紀錄或聊天。
+
+文件（請以官方文件為準）：
+  Cloudflare One：https://developers.cloudflare.com/cloudflare-one/
+  建立通道與發布應用：https://developers.cloudflare.com/tunnel/get-started/
+  通道權杖：https://developers.cloudflare.com/tunnel/reference/tunnel-tokens/
+  Access 自架應用：https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/
+  可重複使用的 Access 政策：https://developers.cloudflare.com/cloudflare-one/access-controls/policies/policy-management/
+  One-time PIN：https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/
+
+事前準備（root）：
+  1. 啟用網頁審批：sudo ./install.sh install --enable-web-approval
+  2. 確認 /etc/aigate/config.json 的 approval_web.host 是 127.0.0.1
+  3. 在專用終端機啟動閘門：sudo aigate-start
+  4. 查看審批密鑰：sudo cat /etc/aigate/approval.secret
+
+通道（由你在 Cloudflare 儀表板完成）：
+  1. 儀表板前往 Networking > Tunnels，選 Create Tunnel，建立遠端管理的通道。
+  2. 在該通道 Overview 的 Tunnel token 卡片複製權杖。權杖等同通道的執行憑證，不要外流。
+  3. 在 Routes 選 Add route，再選 Published application。
+     Hostname 填 $host
+     Service URL 填 http://127.0.0.1:$port
+  4. 在閘門所在機器依官方文件安裝 cloudflared，再由你自己安裝服務：
+       sudo cloudflared service install <TUNNEL_TOKEN>
+     把 <TUNNEL_TOKEN> 換成你複製的權杖。本腳本不會替你執行這一步。
+
+Access（由你在 Cloudflare 儀表板完成）：
+  1. 若尚未啟用 One-time PIN：Zero Trust > Integrations > Identity providers，加入 One-time PIN。
+  2. Zero Trust > Access controls > Policies，選 Add a policy，建立可重複使用的政策：
+       Action：Allow
+       Include：Emails，只填你自己的 email
+  3. Zero Trust > Access controls > Applications，選 Create new application，
+     再選 Self-hosted and private，然後 Add public hostname，網域選 $host。
+     套用上面那條只允許你自己 email 的可重複使用 Allow 政策。
+     登入方式只開 One-time PIN。
+  4. 手機開啟 https://$host/ ，先完成 Access 的 One-time PIN，再輸入 root 專屬審批密鑰。
+
+檢查：
+  sudo ./install.sh cloudflare-tunnel --hostname $host --mark
+  sudo ./install.sh doctor
+  doctor 在標記存在或 cloudflared 正在執行時，會檢查審批頁是否仍只監聽 127.0.0.1。
+
+附註：Tailscale serve 可以在自己的 tailnet 內轉送本機審批頁，但不是建議做法。不要使用 tailscale funnel。
+EOF
+  if [ "$mark" = 1 ]; then
+    [ "$(id -u)" = 0 ] || { echo "錯誤：--mark 需要 root" >&2; exit 1; }
+    install -d -o root -g root -m 700 "$CONF_DIR"
+    umask 077
+    printf '%s\n' "$host" > "$CONF_DIR/cloudflare-tunnel.enabled"
+    chown root:root "$CONF_DIR/cloudflare-tunnel.enabled"
+    chmod 600 "$CONF_DIR/cloudflare-tunnel.enabled"
+    echo "[OK] 已寫入 $CONF_DIR/cloudflare-tunnel.enabled（只供 doctor 檢查，不含通道權杖）。"
+  fi
+}
+
 sub="${1:-}"
 case "$sub" in
   install)    shift; cmd_install "$@" ;;
@@ -704,6 +851,9 @@ case "$sub" in
   uninstall)  shift; cmd_uninstall "$@" ;;
   rotate-approval-secret) shift; cmd_rotate_approval_secret "$@" ;;
   disable-web-approval)   shift; cmd_disable_web_approval "$@" ;;
+  remote-approval)        shift; cmd_remote_approval "$@" ;;
+  cloudflare-tunnel)      shift; cmd_cloudflare_tunnel "$@" ;;
+  verify-checksums)       shift; exec bash "$REPO_DIR/demo/verify-checksums.sh" "$@" ;;
   -h|--help|"") usage; [ -n "$sub" ] && exit 0 || exit 1 ;;
   *) echo "未知子指令：$sub" >&2; usage; exit 1 ;;
 esac

@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+[ "$(id -u)" = 0 ] || { echo "ai-run 必須由 root 執行"; exit 1; }
+[ $# -ge 1 ] || { echo "用法：ai-run 指令 [參數...]"; exit 1; }
+cd "$(getent passwd aiagent | cut -d: -f6)" 2>/dev/null || true
+exec setpriv --no-new-privs --reuid=aiagent --regid=aiagent --init-groups -- "$@"
