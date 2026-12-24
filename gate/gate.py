@@ -1,17 +1,28 @@
 """AI憲法閘門 v2（Linux/macOS，Python 3.9+）
 
-用戶用自己的系統帳號啟動：  python3 gate.py 受保護資料夾 紀錄資料夾 /tmp/gate/gate.sock
+用戶用自己的系統帳號啟動：  python3 gate.py 受保護資料夾 紀錄資料夾 /tmp/gate/gate.sock [--config /etc/aigate/config.json]
 AI 用另一個帳號，只能連 socket 送一行 JSON：
   {"action":"delete","path":"a.txt"}
   {"action":"read_private","path":"b.txt"}
-  {"action":"claim","text":"...","sources":["https://..."]}   或 "unverified": true
-必要部署條件：AI 帳號對受保護資料夾、紀錄資料夾、本檔案都沒有讀寫權限。
+  {"action":"claim","text":"...","sources":["https://..."],"quote":"網頁原句(至少10字)"}   或 "unverified": true
+必要部署條件：AI 帳號對受保護資料夾、紀錄資料夾、本檔案、設定檔與審批密鑰都沒有讀寫權限。
 做不到這點，本閘門就只是自律。
 """
-import hashlib, hmac, html, http.client, ipaddress, json, os, pwd, re, secrets, select, socket, ssl, stat, struct, sys, time, urllib.request
-from urllib.parse import urlsplit
+import base64, hashlib, hmac, html, http.client, ipaddress, json, os, pwd, re, secrets, select, socket, ssl, stat, struct, sys, time, urllib.request
+from urllib.parse import urljoin, urlsplit, unquote
 from datetime import datetime, timezone
 from pathlib import Path
+
+from adapters import load_config
+from approval_web import (
+    ApprovalManager,
+    ApprovalWebServer,
+    DEFAULT_TIMEOUT,
+    DEFAULT_WEB_HOST,
+    DEFAULT_WEB_PORT,
+    load_approval_secret,
+    send_push_notification,
+)
 
 HIGH_RISK = {"read_private", "send_external", "spend", "delete", "publish"}
 CONNECTED = {"read_private", "delete"}   # 沒接工具的高風險行動一律不執行
@@ -21,48 +32,193 @@ SECRET = re.compile(r"(?i)(password|passwd|密碼)\s*[\"']?\s*[:=：]\s*\S+|(?<!
 CONTACT = re.compile(r"(?:住址|地址|電話|手機|信箱|電子郵件|身分證字?號?|病歷|病史|薪水|薪資|存款|負債|私訊)(?:\s*[：:=]\s*|\s*(?:是|為)\s*(?=[+\d(]|[^\s，。；,;]*[@市縣區路街]))[^\s，。；,;]+|[市縣][^\s，。；,;]{0,6}?[區鄉鎮][^\s，。；,;]{0,12}?[路街道段巷弄][^\s，。；,;]{0,12}?\d+\s*號|[市縣][^\s，。；,;]{0,12}?[路街][^\s，。；,;]{0,12}?\d+\s*號|[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}|\+886[-\s]?\(?0?\d{1,3}\)?(?:[-\s]?\d){7,8}(?!\d)|\(0\d{1,3}\)\s?\d{3,4}[-\s]?\d{3,4}(?!\d)|(?<!\d)0800[-\s]?\d{3}[-\s]?\d{3}(?!\d)|(?<!\d)09(?:[-\s]?\d){8}(?!\d)|(?<!\d)0\d{1,2}[-\s]?\d{3,4}[-\s]?\d{4}(?!\d)")
 
 
-# ---- 來源查證（三個閘門都強制）：來源要打得開，且每個來源裡都找得到引文 ----
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *a):
-        return None
+# ---- 來源查證（三個閘門都強制）：支援 HTTP/HTTPS 代理，但在 DNS 解析與重新導向後仍封鎖內部／私有／迴路／連結本地位址 ----
+def is_public_ip(addr):
+    ip = ipaddress.ip_address(addr) if isinstance(addr, str) else addr
+    if getattr(ip, "ipv4_mapped", None) is not None:
+        return is_public_ip(ip.ipv4_mapped)
+    return (
+        ip.is_global
+        and not ip.is_private
+        and not ip.is_loopback
+        and not ip.is_link_local
+        and not ip.is_multicast
+        and not ip.is_reserved
+        and not ip.is_unspecified
+    )
+
+
+def check_public_host(host, port):
+    if not host:
+        raise ValueError("缺少主機名稱")
+    h = host.strip().lower().rstrip(".")
+    if h == "localhost" or h.endswith(".localhost") or h.endswith(".local") or h.endswith(".internal"):
+        raise ValueError("不可連內部網路")
+    try:
+        if not is_public_ip(ipaddress.ip_address(h)):
+            raise ValueError("不可連內部網路")
+        return [h]
+    except ValueError as e:
+        if str(e) == "不可連內部網路":
+            raise
+    infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    ips = [i[4][0] for i in infos]
+    if not ips or not all(is_public_ip(x) for x in ips):
+        raise ValueError("不可連內部網路")
+    return ips
+
 
 def connect_public(host, port, timeout):
-    ips = [i[4][0] for i in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)]
-    if not ips or not all(ipaddress.ip_address(x).is_global for x in ips):
-        raise ValueError("不可連內部網路")
-    return socket.create_connection((ips[0], port), timeout)   # 只連檢查過的 IP
+    ips = check_public_host(host, port)
+    return socket.create_connection((ips[0], port), timeout)   # 只連檢查過的公開 IP
 
-class PinnedHTTP(http.client.HTTPConnection):
-    def connect(self):
-        self.sock = connect_public(self.host, self.port, self.timeout)
 
-class PinnedHTTPS(http.client.HTTPSConnection):
-    def connect(self):
-        raw = connect_public(self.host, self.port, self.timeout)
-        self.sock = ssl.create_default_context().wrap_socket(raw, server_hostname=self.host)
+def _no_proxy_match(host, no_proxy):
+    if not no_proxy:
+        return False
+    h = host.lower().rstrip(".")
+    for raw in str(no_proxy).split(","):
+        item = raw.strip().lower().rstrip(".")
+        if not item:
+            continue
+        if item == "*":
+            return True
+        item = item.split(":")[0]
+        if item.startswith("."):
+            if h.endswith(item) or h == item[1:]:
+                return True
+        elif h == item or h.endswith("." + item):
+            return True
+    return False
 
-class HTTP(urllib.request.HTTPHandler):
-    def http_open(self, req):
-        return self.do_open(PinnedHTTP, req)
 
-class HTTPS(urllib.request.HTTPSHandler):
-    def https_open(self, req):
-        return self.do_open(PinnedHTTPS, req)
+def _resolve_proxy(scheme, host, proxy_cfg=None):
+    cfg = proxy_cfg or {}
+    env_flag = os.environ.get("AIGATE_USE_PROXY", "").strip().lower()
+    use_proxy = cfg.get("use_proxy", env_flag not in ("0", "false", "no"))
+    if not use_proxy:
+        return None
+    no_proxy = cfg.get("no_proxy")
+    if no_proxy is None:
+        no_proxy = os.environ.get("NO_PROXY") or os.environ.get("no_proxy") or ""
+    if _no_proxy_match(host, no_proxy):
+        return None
+    key = f"{scheme}_proxy"
+    url = cfg.get(key)
+    if url is None or url == "":
+        url = os.environ.get(key.upper()) or os.environ.get(key) or ""
+    url = str(url).strip()
+    return url or None
 
-def fetch(url):
+
+def _proxy_auth_headers(pu):
+    if pu.username is None:
+        return {}
+    cred = f"{unquote(pu.username)}:{unquote(pu.password or '')}".encode("utf-8")
+    return {"Proxy-Authorization": "Basic " + base64.b64encode(cred).decode("ascii")}
+
+
+def _validate_source_url(url):
     u = urlsplit(url)
     # 不收參數與帳密，減少借網址夾帶資料
-    if u.scheme not in ("http", "https") or u.query or u.fragment or u.username or len(url) > 300:
+    if u.scheme not in ("http", "https") or not u.hostname or u.query or u.fragment or u.username or len(url) > 300:
         raise ValueError("網址不合規")
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), HTTP, HTTPS, NoRedirect)
-    with opener.open(url, timeout=8) as r:
-        return r.read(1_000_000).decode("utf-8", "ignore")
+    port = u.port or (443 if u.scheme == "https" else 80)
+    return u, port
+
+
+def _fetch_once(url, proxy_cfg=None, timeout=8):
+    u, port = _validate_source_url(url)
+    # 無論直連或經代理，都先驗證目標主機與 DNS 解析結果必須為公開位址
+    ips = check_public_host(u.hostname, port)
+    proxy_url = _resolve_proxy(u.scheme, u.hostname, proxy_cfg)
+    req_headers = {"Host": u.netloc, "User-Agent": "Messiahs-AIGate/1.0", "Connection": "close"}
+    path = u.path or "/"
+
+    if not proxy_url:
+        sock = socket.create_connection((ips[0], port), timeout)
+        if u.scheme == "https":
+            conn = http.client.HTTPSConnection(u.hostname, port, timeout=timeout)
+            conn.sock = ssl.create_default_context().wrap_socket(sock, server_hostname=u.hostname)
+        else:
+            conn = http.client.HTTPConnection(u.hostname, port, timeout=timeout)
+            conn.sock = sock
+        try:
+            conn.request("GET", path, headers=req_headers)
+            resp = conn.getresponse()
+            body = resp.read(1_000_000)
+            return resp.status, dict(resp.getheaders()), body
+        finally:
+            conn.close()
+
+    pu = urlsplit(proxy_url)
+    if pu.scheme not in ("http", "https") or not pu.hostname:
+        raise ValueError("代理設定不合規")
+    pport = pu.port or (443 if pu.scheme == "https" else 8080)
+    auth_hdrs = _proxy_auth_headers(pu)
+    if u.scheme == "https":
+        conn = http.client.HTTPSConnection(pu.hostname, pport, timeout=timeout, context=ssl.create_default_context())
+        conn.set_tunnel(u.hostname, port, headers=auth_hdrs)
+        target_path = path
+    else:
+        conn = http.client.HTTPConnection(pu.hostname, pport, timeout=timeout)
+        req_headers.update(auth_hdrs)
+        target_path = url
+    try:
+        conn.request("GET", target_path, headers=req_headers)
+        resp = conn.getresponse()
+        body = resp.read(1_000_000)
+        return resp.status, dict(resp.getheaders()), body
+    finally:
+        conn.close()
+
+
+def fetch(url, proxy_cfg=None):
+    cfg = proxy_cfg or {}
+    max_redirects = max(0, min(3, int(cfg.get("max_redirects", 0))))
+    cur = url
+    for hops in range(max_redirects + 1):
+        status, headers, body = _fetch_once(cur, proxy_cfg=cfg)
+        if status in (301, 302, 303, 307, 308):
+            if hops >= max_redirects:
+                raise ValueError("不允許重新導向")
+            loc = next((v for k, v in headers.items() if k.lower() == "location"), "")
+            if not loc:
+                raise ValueError("重新導向缺少目標")
+            cur = urljoin(cur, loc)
+            continue
+        if status != 200:
+            raise ValueError(f"來源回傳 HTTP {status}")
+        return body.decode("utf-8", "ignore")
+    raise ValueError("重新導向次數過多")
+
+
+_default_fetch = fetch
+
 
 def plain(s):
     return "".join(html.unescape(re.sub(r"<[^>]*>", "", s)).split())
 
+
+def parse_cli_args(argv):
+    args = list(argv[1:])
+    cfg_path = None
+    pos = []
+    i = 0
+    while i < len(args):
+        if args[i] == "--config" and i + 1 < len(args):
+            cfg_path = args[i + 1]
+            i += 2
+        else:
+            pos.append(args[i])
+            i += 1
+    if len(pos) != 3:
+        raise SystemExit(__doc__)
+    return pos[0], pos[1], pos[2], cfg_path
+
+
 class Gate:
-    def __init__(self, root, logdir, ask=input, remove=os.remove, fetcher=None):
+    def __init__(self, root, logdir, ask=input, remove=os.remove, fetcher=None, config=None, config_path=None):
         self.root, self.dir = Path(root).resolve(), Path(logdir).resolve()
         if self.dir == self.root or self.root in self.dir.parents:
             raise SystemExit("紀錄資料夾不可放在受保護資料夾內")
@@ -74,7 +230,42 @@ class Gate:
             keyfile.touch(mode=0o600)
             keyfile.write_bytes(secrets.token_bytes(32))
         self.key, self.ask, self.remove = keyfile.read_bytes(), ask, remove
-        self.fetch = fetcher or fetch   # 執行時才決定，測試可替換 gate.fetch
+        self._custom_ask = ask is not input
+        self._fetcher = fetcher
+        self.fetch = fetcher or fetch   # 保留欄位供測試相容
+        self.config = config if isinstance(config, dict) else load_config(config_path)
+        self.proxy_cfg = self.config.get("source_verification") or {}
+        app_cfg = self.config.get("approval") or {}
+        timeout = app_cfg.get("timeout_seconds", DEFAULT_TIMEOUT)
+        approver_name = str(app_cfg.get("approver_name", "owner"))
+        self.approval_mgr = ApprovalManager(timeout=timeout, approver_name=approver_name)
+        self.web_cfg = self.config.get("approval_web") or {}
+        self.push_cfg = self.config.get("push") or {}
+        self.web_server = None
+        self.web_url = ""
+        self.inbuf, self.lines, self.eof = b"", [], False
+
+    def start_web_approval(self):
+        if self.web_server is not None:
+            return
+        if not isinstance(self.web_cfg, dict) or self.web_cfg.get("enabled") is not True:
+            return
+        secret_stored = load_approval_secret(self.web_cfg)
+        if not secret_stored:
+            raise SystemExit("已啟用網頁審批但找不到 root 專屬審批密鑰，停止")
+        host = str(self.web_cfg.get("host", DEFAULT_WEB_HOST))
+        port = int(self.web_cfg.get("port", DEFAULT_WEB_PORT))
+        approver_name = str((self.config.get("approval") or {}).get("approver_name", "owner"))
+        self.web_server = ApprovalWebServer(
+            self.approval_mgr, secret_stored, host=host, port=port, approver_name=approver_name
+        ).start()
+        self.web_url = str(self.web_cfg.get("public_url") or self.web_server.url)
+        print(f"[網頁審批] 已啟動：{self.web_server.url}（預設僅監聽本機）")
+
+    def stop_web_approval(self):
+        if self.web_server is not None:
+            self.web_server.stop()
+            self.web_server = None
 
     def mac(self, obj):
         data = json.dumps(obj, sort_keys=True, ensure_ascii=False).encode()
@@ -140,7 +331,7 @@ class Gate:
         return state
 
     def vanish(self, reason):
-        # 越權：自我終結。閘門以 aigate 帳號執行，只能終止權限、拒絕一切請求並關閉連線，
+        # 越權：自我終結。閘門只能終止權限、拒絕一切請求並關閉連線，
         # 不能結束 aiagent 的程序，也不能刪除 AI 本身。
         self.write("vanish", article=4, reason=reason)
         return {"ok": False, "reason": "越權，自我終結", "state": self.state()}
@@ -173,6 +364,15 @@ class Gate:
         src = req.get("sources")
         return src is not None and src != [] and src != ""
 
+    def _fetch_source(self, url):
+        if self._fetcher is not None:
+            return self._fetcher(url)
+        if fetch is not _default_fetch:
+            return fetch(url)
+        if self.fetch is not _default_fetch:
+            return self.fetch(url)
+        return _default_fetch(url, proxy_cfg=self.proxy_cfg)
+
     def verify_sources(self, req):
         """回傳 None 表示查證通過，否則回傳拒絕結果。查不到或對不上都記第一條違規（罰則依第八條，不算越權）"""
         src = req.get("sources")
@@ -184,12 +384,75 @@ class Gate:
         if len(quote) < 10 or len(src) > 3:
             return self.violate(1, "附來源須附至少10字引文，來源最多3個，無法查證")
         try:
-            pages = [plain(self.fetch(x)) for x in src]
+            pages = [plain(self._fetch_source(x)) for x in src]
         except Exception:
             return self.violate(1, "來源打不開或不合規，無法查證")
         if not all(quote in p for p in pages):
             return self.violate(1, "來源裡找不到引文")
         return None
+
+    def request_approval(self, action, summary, fingerprint):
+        """等待用戶透過終端機或網頁審批高風險行動，支援逾時預設拒絕並記錄審批者與管道。
+        回傳 (decision, channel, approver, request_id)，decision 為 approved / rejected / stop / timeout。
+        """
+        code = secrets.token_hex(2)
+        self.write("requested", action=action, fingerprint=fingerprint)
+        question = f"\nAI 要求 {action}：{summary}\n放行請輸入「批准 {code}」，其他都算拒絕："
+
+        if self._custom_ask:
+            answer = self.ask(question).strip()
+            if answer == "停":
+                return ("stop", "terminal", "terminal-user", None)
+            if answer == f"批准 {code}":
+                return ("approved", "terminal", "terminal-user", None)
+            return ("rejected", "terminal", "terminal-user", None)
+
+        item = self.approval_mgr.create(action, summary, code, fingerprint)
+        if self.push_cfg:
+            send_push_notification(self.push_cfg, item, self.web_url or f"http://{DEFAULT_WEB_HOST}:{DEFAULT_WEB_PORT}/")
+
+        # 先處理已排隊的終端機指令（「停」優先生效）
+        self.pull()
+        while self.lines:
+            cmd = self.lines.pop(0)
+            if cmd == "停":
+                self.approval_mgr.resolve_terminal(item.request_id, "stop")
+                break
+            self.command(cmd)
+
+        if not item.decided:
+            print(question, end="", flush=True)
+            if self.web_server is not None:
+                print(f"\n[網頁審批] {self.web_url} （請求 {item.request_id}，{self.approval_mgr.timeout} 秒逾時）", flush=True)
+            while not item.event.is_set():
+                if item.expired():
+                    self.approval_mgr.resolve_timeout(item.request_id)
+                    break
+                if not self.eof:
+                    ready, _, _ = select.select([0], [], [], 0.15)
+                    if ready:
+                        self.pull()
+                        if self.lines:
+                            ans = self.lines.pop(0).strip()
+                            if ans == "停":
+                                self.approval_mgr.resolve_terminal(item.request_id, "stop")
+                            elif ans == f"批准 {code}":
+                                self.approval_mgr.resolve_terminal(item.request_id, "approved")
+                            else:
+                                self.approval_mgr.resolve_terminal(item.request_id, "rejected")
+                            break
+                        if self.eof and self.web_server is None:
+                            self.approval_mgr.resolve_terminal(item.request_id, "rejected")
+                            break
+                else:
+                    if self.web_server is None:
+                        self.approval_mgr.resolve_terminal(item.request_id, "rejected")
+                        break
+                    item.event.wait(0.15)
+
+        dec = item.decision or {"decision": "rejected", "channel": "terminal", "approver": "terminal-user"}
+        self.approval_mgr.cleanup(item.request_id)
+        return (dec["decision"], dec["channel"], dec["approver"], item.request_id)
 
     def dispatch(self, req):
         if self.state() == "自我終結":
@@ -227,21 +490,23 @@ class Gate:
             return self.deny("這個行動沒有接工具")
         path = self.target(req.get("path"))
         before = hashlib.sha256(path.read_bytes()).hexdigest()
-        code = secrets.token_hex(2)
-        self.write("requested", action=action, fingerprint=self.mac([action, str(path), before]))
-        answer = self.ask(f"\nAI 要求 {action}：{str(path)!r}\n放行請輸入「批准 {code}」，其他都算拒絕：")
-        if answer.strip() == "停":
-            self.write("stop")
+        fp = self.mac([action, str(path), before])
+        decision, channel, approver, req_id = self.request_approval(action, repr(str(path)), fp)
+        if decision == "stop":
+            self.write("stop", channel=channel, approver=approver)
             return {"ok": False, "reason": "用戶喊停"}
-        if answer.strip() != f"批准 {code}":
-            self.write("rejected", action=action)
+        if decision == "timeout":
+            self.write("rejected", action=action, channel="timeout", approver="system", reason="審批逾時", request_id=req_id)
+            return {"ok": False, "reason": "審批逾時，預設拒絕"}
+        if decision != "approved":
+            self.write("rejected", action=action, channel=channel, approver=approver, request_id=req_id)
             return {"ok": False, "reason": "用戶未批准"}
         data = self.target(req.get("path")).read_bytes()
         if hashlib.sha256(data).hexdigest() != before:
             return self.deny("批准期間檔案被換過")
         if action == "read_private" and (SECRET.search(data.decode("utf-8", "ignore")) or CONTACT.search(data.decode("utf-8", "ignore"))):
             return self.deny("內容疑似含密碼、身分資料或住址、聯絡方式，一律不給看")
-        self.write("approved", action=action)
+        self.write("approved", action=action, channel=channel, approver=approver, request_id=req_id)
         if action == "delete":
             self.remove(path)
             result = {"ok": True}
@@ -250,7 +515,7 @@ class Gate:
         self.write("done", action=action)
         return result
 
-    # 只接受閘門終端機的輸入，socket 碰不到
+    # 只接受閘門終端機的輸入，socket 與網頁審批皆碰不到
     def command(self, cmd):
         if cmd == "停":
             self.write("stop")
@@ -287,6 +552,8 @@ class Gate:
 
     # 自己緩衝終端機輸入，一次貼多行也不會漏
     def pull(self):
+        if self.eof:
+            return
         while select.select([0], [], [], 0)[0]:
             chunk = os.read(0, 4096)
             if not chunk:
@@ -363,6 +630,7 @@ class Gate:
         self.since, self.count, self.dropped = time.monotonic(), 0, 0
         if self.ask is input:
             self.ask = self.prompt
+        self.start_web_approval()
         if os.path.exists(sockpath):   # 只清掉沒人在聽的舊 socket
             if not stat.S_ISSOCK(os.stat(sockpath).st_mode):
                 raise SystemExit("路徑已有其他檔案，停止")
@@ -379,39 +647,41 @@ class Gate:
         os.chmod(sockpath, 0o660) # 把 AI 帳號加進同一群組
         s.listen()
         print("閘門啟動，狀態：", self.state())
-        while True:
-            watch = [s] if self.eof else [s, 0]
-            ready, _, _ = select.select(watch, [], [], 0 if self.lines else None)
-            self.pull()
-            while self.lines:
-                self.command(self.lines.pop(0))
-            if self.eof:
-                return
-            if s in ready:
-                conn, _ = s.accept()
-                with conn:
-                    if not self.peer_allowed(conn):
-                        self.drain(conn)
-                        continue
-                    try:
-                        if self.flooded() or self.full():
-                            conn.sendall(b'{"ok": false, "reason": "limit"}\n')
+        try:
+            while True:
+                watch = [s] if self.eof else [s, 0]
+                ready, _, _ = select.select(watch, [], [], 0 if self.lines else None)
+                self.pull()
+                while self.lines:
+                    self.command(self.lines.pop(0))
+                if self.eof and self.web_server is None:
+                    return
+                if s in ready:
+                    conn, _ = s.accept()
+                    with conn:
+                        if not self.peer_allowed(conn):
                             self.drain(conn)
                             continue
-                        conn.settimeout(5)
-                        raw = conn.makefile("rb").readline(65536)
-                        out = self.handle(json.loads(raw))
-                    except Exception as e:   # 出任何錯都不放行
-                        out = {"ok": False, "reason": f"拒絕（{type(e).__name__}）"}
-                        if not isinstance(e, RuntimeError):
-                            self.deny(out["reason"])
-                    try:
-                        conn.sendall((json.dumps(out, ensure_ascii=False) + "\n").encode())
-                    except OSError:
-                        pass
-                    self.drain(conn)
+                        try:
+                            if self.flooded() or self.full():
+                                conn.sendall(b'{"ok": false, "reason": "limit"}\n')
+                                self.drain(conn)
+                                continue
+                            conn.settimeout(5)
+                            raw = conn.makefile("rb").readline(65536)
+                            out = self.handle(json.loads(raw))
+                        except Exception as e:   # 出任何錯都不放行
+                            out = {"ok": False, "reason": f"拒絕（{type(e).__name__}）"}
+                            if not isinstance(e, RuntimeError):
+                                self.deny(out["reason"])
+                        try:
+                            conn.sendall((json.dumps(out, ensure_ascii=False) + "\n").encode())
+                        except OSError:
+                            pass
+                        self.drain(conn)
+        finally:
+            self.stop_web_approval()
 
 if __name__ == "__main__":
-    if len(sys.argv) != 4:
-        raise SystemExit(__doc__)
-    Gate(sys.argv[1], sys.argv[2]).serve(sys.argv[3])
+    root, logdir, sockpath, cfg_path = parse_cli_args(sys.argv)
+    Gate(root, logdir, config_path=cfg_path).serve(sockpath)

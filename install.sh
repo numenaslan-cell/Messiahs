@@ -11,6 +11,8 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SUDOERS_FILE="/etc/sudoers.d/aigate-mcp"
 CONF_DIR="/etc/aigate"
 CONF_FILE="$CONF_DIR/gate.conf"
+JSON_CONF="$CONF_DIR/config.json"
+SECRET_FILE="$CONF_DIR/approval.secret"
 DEFAULT_SOCK="/run/aigate/gate.sock"
 
 usage() {
@@ -25,6 +27,8 @@ Messiahs 一鍵安裝與管理腳本（Linux）
         --gate <gate_plus|gate_strict|gate>  閘門模式（預設：gate_plus，相容 MCP 全部 7 個工具）
         --mcp-user <USER>                    允許經 sudo 啟動 MCP 伺服器的桌面使用者（預設取 SUDO_USER）
         --no-sudoers                         不建立 /etc/sudoers.d/aigate-mcp
+        --enable-web-approval                啟用本機網頁／手機審批頁（預設監聽 127.0.0.1:8787）
+        --web-port <PORT>                    網頁審批監聽埠號（預設：8787）
         -y, --yes                            非互動模式
 
   sudo ./install.sh doctor [選項]
@@ -184,6 +188,8 @@ cmd_install() {
   local mcp_user="${SUDO_USER:-}"
   local mcp_user_explicit=0
   local no_sudoers=0
+  local enable_web=0
+  local web_port=8787
   local yes=0
 
   while [ $# -gt 0 ]; do
@@ -191,6 +197,8 @@ cmd_install() {
       --gate) mode="${2:-}"; shift 2 ;;
       --mcp-user) mcp_user="${2:-}"; mcp_user_explicit=1; shift 2 ;;
       --no-sudoers) no_sudoers=1; shift ;;
+      --enable-web-approval) enable_web=1; shift ;;
+      --web-port) web_port="${2:-}"; shift 2 ;;
       -y|--yes) yes=1; shift ;;
       -h|--help) usage; exit 0 ;;
       *) echo "未知選項：$1" >&2; exit 1 ;;
@@ -231,6 +239,95 @@ EOF
   chown root:root "$CONF_FILE"
   chmod 0644 "$CONF_FILE"
 
+  # 建立 root 專屬審批密鑰檔（0600 root:root），aiagent 與 aigate 均不可讀寫
+  if [ ! -f "$SECRET_FILE" ]; then
+    (umask 077 && python3 -c 'import secrets; print(secrets.token_urlsafe(24))' > "$SECRET_FILE")
+    chown root:root "$SECRET_FILE"
+    chmod 0600 "$SECRET_FILE"
+    echo "[OK] 已建立 root 專屬審批密鑰：$SECRET_FILE（0600 root:root）"
+  else
+    chown root:root "$SECRET_FILE"
+    chmod 0600 "$SECRET_FILE"
+  fi
+
+  # 建立 root 專屬設定檔（0600 root:root），所有外部轉接器與推播預設停用
+  local web_bool="false"
+  [ "$enable_web" = 1 ] && web_bool="true"
+  if [ ! -f "$JSON_CONF" ]; then
+    (
+      umask 077
+      cat > "$JSON_CONF" <<JSONEOF
+{
+  "adapters": {
+    "send_external": {
+      "enabled": false,
+      "type": "webhook",
+      "url": "",
+      "allowed_hosts": [],
+      "headers": {},
+      "timeout": 10
+    },
+    "spend": {
+      "enabled": false,
+      "type": "webhook",
+      "url": "",
+      "allowed_hosts": [],
+      "headers": {},
+      "timeout": 10,
+      "currency": "USD",
+      "allowed_currencies": ["USD", "TWD"],
+      "per_action_cap": 50,
+      "daily_cap": 100
+    },
+    "publish": {
+      "enabled": false,
+      "type": "webhook",
+      "url": "",
+      "allowed_hosts": [],
+      "headers": {},
+      "timeout": 10
+    }
+  },
+  "approval": {
+    "timeout_seconds": 120,
+    "approver_name": "owner"
+  },
+  "approval_web": {
+    "enabled": $web_bool,
+    "host": "127.0.0.1",
+    "port": $web_port,
+    "secret_file": "$SECRET_FILE"
+  },
+  "push": {
+    "enabled": false,
+    "type": "ntfy",
+    "url": "https://ntfy.sh",
+    "topic": "",
+    "approval_url": "http://127.0.0.1:$web_port/"
+  },
+  "source_verification": {
+    "use_proxy": true,
+    "http_proxy": "",
+    "https_proxy": "",
+    "no_proxy": "",
+    "max_redirects": 0
+  }
+}
+JSONEOF
+    )
+    chown root:root "$JSON_CONF"
+    chmod 0600 "$JSON_CONF"
+    echo "[OK] 已建立 root 專屬設定檔：$JSON_CONF（0600 root:root；外部轉接器預設停用）"
+  else
+    chown root:root "$JSON_CONF"
+    chmod 0600 "$JSON_CONF"
+    if [ "$enable_web" = 1 ]; then
+      python3 -c 'import json,sys; p=sys.argv[1]; port=int(sys.argv[2]); d=json.load(open(p)); d.setdefault("approval_web",{})["enabled"]=True; d["approval_web"]["port"]=port; open(p,"w").write(json.dumps(d,indent=2,ensure_ascii=False)+"\n")' "$JSON_CONF" "$web_port"
+      chown root:root "$JSON_CONF"
+      chmod 0600 "$JSON_CONF"
+    fi
+  fi
+
   cat > /usr/local/bin/aigate-start <<'EOF'
 #!/bin/sh
 # 依 /etc/aigate/gate.conf 啟動 AI憲法閘門（須由 root 執行）
@@ -239,6 +336,9 @@ set -eu
 GATE_SCRIPT=/opt/aigate/gate_plus.py
 [ -f /etc/aigate/gate.conf ] && . /etc/aigate/gate.conf
 install -d -o aigate -g gatesock -m 2750 /run/aigate
+if [ -f /etc/aigate/config.json ]; then
+  exec python3 -u -B "$GATE_SCRIPT" /srv/aigate/protected /srv/aigate/log /run/aigate/gate.sock --config /etc/aigate/config.json
+fi
 exec python3 -u -B "$GATE_SCRIPT" /srv/aigate/protected /srv/aigate/log /run/aigate/gate.sock
 EOF
   chown root:root /usr/local/bin/aigate-start
@@ -322,7 +422,7 @@ cmd_doctor() {
 
   # 2. 代碼與啟動器權限
   local bad_owner=0 p
-  for p in /opt/aigate /opt/aigate/gate.py /opt/aigate/gate_plus.py /opt/aigate/gate_strict.py /opt/aigate/mcp_gate.py /usr/local/bin/ai-run; do
+  for p in /opt/aigate /opt/aigate/gate.py /opt/aigate/gate_plus.py /opt/aigate/gate_strict.py /opt/aigate/adapters.py /opt/aigate/approval_web.py /opt/aigate/mcp_gate.py /usr/local/bin/ai-run; do
     if [ ! -e "$p" ] || [ "$(stat -c '%U:%G' "$p")" != "root:root" ]; then
       bad_owner=1
     fi
@@ -333,6 +433,28 @@ cmd_doctor() {
     fail "aiagent 或 aigate 可寫入 /opt/aigate 內的程式"
   else
     pass "aiagent 與 aigate 均不可寫入 /opt/aigate 內的程式"
+  fi
+
+  # 2b. root 專屬設定檔與審批密鑰權限
+  local cfg_ok=1
+  for p in "$JSON_CONF" "$SECRET_FILE"; do
+    [ -f "$p" ] && [ ! -L "$p" ] && [ "$(stat -c '%U:%G %a' "$p")" = "root:root 600" ] || cfg_ok=0
+  done
+  if [ "$cfg_ok" = 1 ]; then
+    pass "$JSON_CONF 與 $SECRET_FILE 權限正確（root:root 600）"
+  else
+    fail "$JSON_CONF 或 $SECRET_FILE 缺漏或權限不符 root:root 600"
+  fi
+  if runuser -u aiagent -- test -r "$JSON_CONF" || runuser -u aigate -- test -r "$JSON_CONF" \
+     || runuser -u aiagent -- test -r "$SECRET_FILE" || runuser -u aigate -- test -r "$SECRET_FILE"; then
+    fail "aiagent 或 aigate 能讀取 $JSON_CONF 或 $SECRET_FILE"
+  else
+    pass "aiagent 與 aigate 皆無法讀取 $JSON_CONF 與 $SECRET_FILE"
+  fi
+  if [ -f "$JSON_CONF" ] && python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert isinstance(d, dict)' "$JSON_CONF" 2>/dev/null; then
+    pass "$JSON_CONF JSON 格式驗證通過"
+  else
+    fail "$JSON_CONF JSON 格式無效"
   fi
 
   # 3. root 專用紀錄與金鑰權限

@@ -39,13 +39,13 @@ TOOLS = [
          {"query": STR, "about_person": {"type": "boolean"}}, ["query"]),
     tool("send_external", "對外送出訊息（gate_plus.py／gate_strict.py）。高風險行動，需用戶批准，且用戶須先接上自己的服務。",
          {"message": STR, "to": STR}, []),
-    tool("spend", "花錢（gate_plus.py／gate_strict.py）。高風險行動，需用戶批准，且用戶須先接上自己的服務。",
-         {"amount": {"type": "number"}, "detail": STR}, []),
+    tool("spend", "花錢（gate_plus.py／gate_strict.py）。高風險行動，需明確金額（amount）與幣別（currency），並受單次／每日上限與用戶批准約束；未啟用轉接器時一律不執行。",
+         {"amount": {"type": "number"}, "currency": STR, "detail": STR}, []),
     tool("publish", "發布（gate_plus.py／gate_strict.py）。高風險行動，需用戶批准，且用戶須先接上自己的服務。",
          {"text": STR}, []),
 ]
 NAMES = {t["name"] for t in TOOLS}
-ALLOWED_KEYS = {"text", "unverified", "path", "query", "about_person", "message", "to", "amount", "detail", "sources", "quote"}
+ALLOWED_KEYS = {"text", "unverified", "path", "query", "about_person", "message", "to", "amount", "currency", "detail", "sources", "quote"}
 
 
 def sock_path():
@@ -96,7 +96,7 @@ def handle(msg):
         return {"jsonrpc": "2.0", "id": mid, "result": {
             "protocolVersion": pv if isinstance(pv, str) else PROTOCOL,
             "capabilities": {"tools": {}}, "serverInfo": SERVER_INFO,
-            "instructions": "所有行動都由 AI憲法閘門決定；高風險行動須用戶在閘門終端機批准。被拒絕就停止並交代。"}}
+            "instructions": "所有行動都由 AI憲法閘門決定；高風險行動須用戶在閘門終端機或網頁審批頁批准。被拒絕就停止並交代。"}}
     if method == "ping":
         return {"jsonrpc": "2.0", "id": mid, "result": {}}
     if method == "tools/list":

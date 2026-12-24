@@ -48,7 +48,8 @@ fi
 
 # 閘門代碼歸 root，任何人都不能改
 install -d -o root -g root -m 755 /opt/aigate
-install -o root -g root -m 644 gate.py gate_plus.py gate_strict.py /opt/aigate/
+install -o root -g root -m 644 gate.py gate_plus.py gate_strict.py adapters.py approval_web.py /opt/aigate/
+install -d -o root -g root -m 755 /etc/aigate
 # 受保護資料與紀錄：上層目錄歸 root，aigate 不能把整個資料夾改名或換掉
 install -d -o root -g root -m 755 /srv/aigate
 install -d -o aigate -g aigate -m 700 /srv/aigate/protected
@@ -111,7 +112,7 @@ for u in aigate aiagent; do
     fi
   done
 done
-for p in /opt/aigate /opt/aigate/gate.py /opt/aigate/gate_plus.py /opt/aigate/gate_strict.py /srv/aigate; do
+for p in /opt/aigate /opt/aigate/gate.py /opt/aigate/gate_plus.py /opt/aigate/gate_strict.py /opt/aigate/adapters.py /opt/aigate/approval_web.py /etc/aigate /srv/aigate; do
   if runuser -u aigate -- test -w "$p" || runuser -u aiagent -- test -w "$p"; then
     echo "隔離失敗：$p 可被修改"; exit 1
   fi
@@ -153,6 +154,7 @@ if [ "$locked" != 2 ]; then
 -a always,exit -F arch=b64 -S connect -F uid=$guid -k aigate
 ## 監看閘門代碼、閘門紀錄與帳號設定的寫入與屬性變更
 -w /opt/aigate -p wa -k gatefiles
+-w /etc/aigate -p wa -k gatefiles
 -w /srv/aigate/log -p wa -k gatelog
 -w /etc/sudoers -p wa -k identity
 -w /etc/sudoers.d -p wa -k identity

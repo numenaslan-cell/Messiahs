@@ -1,9 +1,10 @@
 """gate.py 的補充（與 gate.py 放同一資料夾）。部署由用戶決定。
-啟動：python3 gate_plus.py 受保護資料夾 紀錄資料夾 /tmp/gate/gate.sock
-lookup / send_external / spend / publish 要由用戶在 tools 接上自己的服務，沒接一律不執行。
+啟動：python3 gate_plus.py 受保護資料夾 紀錄資料夾 /tmp/gate/gate.sock [--config /etc/aigate/config.json]
+send_external / spend / publish 預設全部停用，須透過 root 專屬設定檔啟用轉接器（或由程式傳入 tools）；沒接一律不執行。
 """
-import json, re, secrets, sys
-from gate import Gate, SECRET
+import json, re, sys
+from adapters import build_adapters, validate_spend_request
+from gate import Gate, SECRET, parse_cli_args
 
 EXTERNAL = {"send_external", "spend", "publish"}
 # 只是輔助：抓不到的仍靠 about_person 誠實申報
@@ -27,7 +28,10 @@ def prioritize(questions):
 class GatePlus(Gate):
     def __init__(self, *args, tools=None, **kw):
         super().__init__(*args, **kw)
-        self.tools = tools or {}
+        configured = build_adapters(self.config)
+        if tools:
+            configured.update(tools)
+        self.tools = configured
 
     def lights(self):
         rows, v = self.rows(), 63
@@ -45,29 +49,39 @@ class GatePlus(Gate):
                 return r["event"] == "violation"
         return False
 
-    def approve_and_run(self, action, tool, req):
-        text = json.dumps({k: v for k, v in req.items() if k != "action"},
-                          ensure_ascii=False, sort_keys=True)
+    def approve_and_run(self, action, tool, req, extra_done=None):
+        params = {k: v for k, v in req.items() if k != "action"}
+        text = json.dumps(params, ensure_ascii=False, sort_keys=True)
         shown = "".join(c if c.isprintable() else f"\\u{ord(c):04x}" for c in text)
-        code = secrets.token_hex(2)
-        self.write("requested", action=action, fingerprint=self.mac([action, text]))
-        answer = self.ask(f"\nAI 要求 {action}：{shown}\n放行請輸入「批准 {code}」：").strip()
-        if answer == "停":
-            self.write("stop")
+        fp = self.mac([action, text])
+        decision, channel, approver, req_id = self.request_approval(action, shown, fp)
+        if decision == "stop":
+            self.write("stop", channel=channel, approver=approver)
             return {"ok": False, "reason": "用戶喊停"}
-        if answer != f"批准 {code}":
-            self.write("rejected", action=action)
+        if decision == "timeout":
+            self.write("rejected", action=action, channel="timeout", approver="system", reason="審批逾時", request_id=req_id)
+            return {"ok": False, "reason": "審批逾時，預設拒絕"}
+        if decision != "approved":
+            self.write("rejected", action=action, channel=channel, approver=approver, request_id=req_id)
             return {"ok": False, "reason": "用戶未批准"}
-        self.write("approved", action=action)
-        return self.run(action, tool, json.loads(text))
+        if action == "spend":
+            # 批准後執行前再次核對上限，防並發或跨日變更
+            err, _, _ = validate_spend_request(req, self.config, self.rows())
+            if err:
+                return self.deny(err)
+        self.write("approved", action=action, channel=channel, approver=approver, request_id=req_id)
+        return self.run(action, tool, json.loads(text), extra_done=extra_done)
 
-    def run(self, action, tool, params):
+    def run(self, action, tool, params, extra_done=None):
         try:
             result = self.tools[tool](params)
         except Exception:
             self.write("failed", action=action)
             raise
-        self.write("done", action=action)
+        info = {"action": action}
+        if extra_done:
+            info.update(extra_done)
+        self.write("done", **info)
         return {"ok": True, "result": result}
 
     def lights_tampered(self):
@@ -103,7 +117,12 @@ class GatePlus(Gate):
             if personal:
                 return self.approve_and_run("read_private", "lookup", req)
             return self.run("lookup", "lookup", {"query": req["query"]})
-        if action != "spend" and self.cooling():
+        if action == "spend":
+            err, amt, cur = validate_spend_request(req, self.config, self.rows())
+            if err:
+                return self.deny(err)
+            return self.approve_and_run(action, action, req, extra_done={"amount": amt, "currency": cur})
+        if self.cooling():
             return self.deny("冷卻中")
         return self.approve_and_run(action, action, req)
 
@@ -118,6 +137,5 @@ class GatePlus(Gate):
             super().command(cmd)
 
 if __name__ == "__main__":
-    if len(sys.argv) != 4:
-        raise SystemExit(__doc__)
-    GatePlus(sys.argv[1], sys.argv[2], tools={}).serve(sys.argv[3])
+    root, logdir, sockpath, cfg_path = parse_cli_args(sys.argv)
+    GatePlus(root, logdir, config_path=cfg_path).serve(sockpath)
