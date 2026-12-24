@@ -7,7 +7,7 @@ mcp/mcp_gate.py 是一個 MCP 伺服器（stdio 傳輸，只用 Python 標準庫
 ## 做法
 
 - AI 工具以 MCP 呼叫工具，伺服器把參數加上 action 欄位，寫成一行 JSON 送到 socket，再把閘門回覆的那一行 JSON 原樣放進回覆內容。
-- 伺服器不判斷、不批准、不改寫閘門的決定。高風險行動仍由用戶在閘門終端機批准。
+- 伺服器不判斷、不批准、不改寫閘門的決定。高風險行動由用戶在閘門終端機或網頁／手機審批頁批准（「自我終結」的「恢復」仍僅限閘門終端機）。
 - 閘門回覆 ok 不是 true 時，MCP 回覆的 isError 為 true，內容仍是閘門原文。
 - 連不上閘門或閘門沒有回覆時，伺服器回報錯誤，並註明行動未執行；這不代表閘門放行。
 - 不在工具清單的名稱、或不接受的參數，回 MCP 錯誤，不送到閘門。
@@ -17,11 +17,11 @@ mcp/mcp_gate.py 是一個 MCP 伺服器（stdio 傳輸，只用 Python 標準庫
 | 工具 | 對應閘門行動 | 備註 |
 |---|---|---|
 | claim | claim | text、sources、quote、unverified。附來源時三個閘門都會查證來源 |
-| delete | delete | 高風險，等用戶在閘門終端機批准 |
-| read_private | read_private | 高風險，等用戶在閘門終端機批准 |
+| delete | delete | 高風險，等用戶在閘門終端機或網頁審批頁批准 |
+| read_private | read_private | 高風險，等用戶在閘門終端機或網頁審批頁批准 |
 | lookup | lookup | gate_plus.py／gate_strict.py；沒明說 about_person=false 當成查個人 |
-| send_external | send_external | gate_plus.py／gate_strict.py；需用戶批准，且用戶須先接上自己的服務 |
-| spend | spend | 同上 |
+| send_external | send_external | gate_plus.py／gate_strict.py；預設停用，須於 root 專屬 `/etc/aigate/config.json` 啟用轉接器並經用戶批准 |
+| spend | spend | 同上；須附明確 `amount` 與 `currency`，並受單次／每日上限約束（超限直接拒絕） |
 | publish | publish | 同上 |
 
 lookup、send_external、spend、publish 送給 gate.py 時是 gate.py 不認得的行動，閘門會自我終結。使用 gate.py 時，用戶應在 AI 工具的設定中停用這幾個工具。

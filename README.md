@@ -4,25 +4,30 @@
 
 [English README](README.en.md)
 
-本專案收錄「AI憲法」（2026-12-14 統整版）全文，以及其附錄的執行代碼：一套 AI 高風險動作閘門。草擬過程有 AI 工具協助，但概念與決定屬於作者。
+本專案收錄「AI憲法」（2026-12-25 版，共十六條與附則）全文，以及其附錄的執行代碼：一套作業系統層強制隔離的 AI 高風險動作閘門。草擬過程有 AI 工具協助，但概念與決定屬於作者。
 
 ## 內容
 
-- [CONSTITUTION.md](CONSTITUTION.md)：憲法全文（第一條至第十四條、附則六位元狀態規則、修憲與編輯紀錄、附錄代碼）
+- [CONSTITUTION.md](CONSTITUTION.md)：憲法全文（第一條至第十六條、附則六位元狀態規則、修憲與編輯紀錄、附錄代碼）
 - `install.sh`：一鍵安裝與管理腳本（Linux），整合 `gate/setup.sh`、MCP 伺服器安裝、最小權限 `/etc/sudoers.d/aigate-mcp`（`visudo` 驗證）、`doctor` 自我檢查、Claude Desktop／Cursor 設定輸出與 `uninstall`
 - `demo/install-test.sh`：`install.sh` 端對端測試（在 demo VM 內以 root 執行）
 - `Dockerfile`／`docker-compose.yml`：Docker 快速試用映像（僅供零主機改動試用，見下方安全邊界說明）
 - `gate/gate.py`：閘門本體
 - `gate/gate_plus.py`：補充代碼（六位元附則、查個人資料例外、外部工具接口）
 - `gate/gate_strict.py`：查證代碼（來源查證已併入 gate.py，本檔保留相容，行為與 gate_plus.py 相同）
+- `gate/adapters.py`：可插拔外部行動轉接器與設定檔載入器（預設停用，僅由 `0600 root:root` 的 `/etc/aigate/config.json` 啟用；內建 HTTPS 白名單 Webhook POST 轉接器與 `spend` 單次／每日上限檢查）
+- `gate/approval_web.py`：閘門內建網頁／手機審批頁與選用推播通知（預設監聽 `127.0.0.1:8787`，採 root 專屬密鑰與單次隨機權杖防自批／防重放，逾時預設拒絕）
 - `demo/verify-test.sh`：來源查證測試（在 demo VM 內以 root 執行；`MODE=local` 改用 VM 內的本機 HTTP 伺服器當來源）
 - `gate/setup.sh`：帳號隔離腳本（僅限 Linux），並對 aiagent、aigate 帳號開啟系統稽核（auditd）；安裝啟動入口 `/usr/local/bin/ai-run`
 - `demo/bypass-test.sh`：同帳號繞過測試（在 demo VM 內以 root 執行；`demo/demo-run.sh` 會在示範後接著執行）
 - [mcp/](mcp/README.md)：MCP 伺服器（stdio，只用 Python 標準庫），讓 Claude Desktop、Cursor 等 AI 工具以 aiagent 身分，經閘門的 Unix socket 送出行動
 - `demo/mcp-test.sh`：MCP 伺服器端對端測試（在 demo VM 內以 root 執行）
+- `demo/adapter-test.sh`：外部轉接器與 `spend` 單次／每日上限端對端測試（在 demo VM 內以 root 執行）
+- `demo/approval-web-test.sh`：網頁／手機審批、防自批、防偽造、防重放、逾時與推播安全測試（在 demo VM 內以 root 執行）
+- `demo/proxy-verify-test.sh`：代理感知來源查證與私有／迴路／連結本地／重新導向封鎖測試
 - [demo/](demo/README.md)：在 qemu 虛擬機裡示範閘門與系統稽核（demo-setup.sh 從零建立，demo-start.sh／demo-run.sh／demo-stop.sh 啟動、示範、關機）
 
-代碼從 docx 原文抽出；2026-12-15 修改 gate.py、gate_plus.py、gate_strict.py 後，這三個檔案的 SHA-256 已更新，setup.sh 於 2026-12-15 加入系統稽核，檢查碼已更新。可用 `sha256sum gate/*` 核對。依第十一條，代碼與條文不一致時，以條文為準。
+2026-12-25 全面更新 `gate/` 內所有檔案並新增 `adapters.py` 與 `approval_web.py`，`CONSTITUTION.md` 附錄與 SHA-256 檢查碼已同步更新。可用 `sha256sum gate/*` 核對。依第十一條，代碼與條文不一致時，以條文為準。
 
 ## 架構構想
 
@@ -44,6 +49,9 @@ sudo ./install.sh install
 # 如需指定閘門模式（預設 gate_plus，相容 MCP 全部 7 個工具；若選 gate 須在 AI 工具停用未支援的工具）
 # 或指定桌面使用者：
 sudo ./install.sh install --gate gate_plus --mcp-user <你的使用者名稱>
+
+# 如要同時啟用本機網頁／手機審批頁（預設監聽 127.0.0.1:8787，密鑰存於 0600 root:root 的 /etc/aigate/approval.secret）：
+sudo ./install.sh install --gate gate_plus --mcp-user <你的使用者名稱> --enable-web-approval --web-port 8787
 
 # 在專用終端機啟動閘門（批准高風險行動都在這個視窗輸入）：
 sudo aigate-start
@@ -131,6 +139,15 @@ AI 經 socket 送的請求格式（摘自代碼說明）：
 - 來源查證只能證明引文出現在該網頁，不能證明說法為真。
 - setup.sh 僅限 Linux。
 - 系統稽核（auditd）記錄 aiagent 與 aigate 的 execve、開檔、刪除、改名、權限變更與 connect；不記錄已開啟檔案的寫入內容，也不記錄網路傳送的內容。稽核規則鎖定（-e 2）後要修改須重開機。auditd 未安裝或核心稽核不支援時 setup.sh 會停止。
+
+## 外部行動轉接器、網頁審批與代理來源查證（2026-12-25 新增）
+
+- **設定檔與審批密鑰**（均由 `install.sh install` 建立，權限嚴格為 `0600 root:root`，`aiagent` 與 `aigate` 皆無法讀寫）：
+  - `/etc/aigate/config.json`：外部轉接器、花費上限、網頁審批、推播通知與來源查證代理設定。
+  - `/etc/aigate/approval.secret`：網頁／手機審批專用密鑰（啟動後由 `sudo cat /etc/aigate/approval.secret` 查看）。
+- **可插拔外部轉接器（`gate/adapters.py`）**：`send_external`、`spend`、`publish` 預設全部停用；未啟用時維持原行為一律不執行。內建通用 Webhook POST 轉接器強制 HTTPS 與 `allowed_hosts` 白名單。`spend` 必須附明確 `amount` 與 `currency`，並受 `per_action_cap` 與 `daily_cap`（依防竄改 `log.jsonl` 計算）限制；超限一律直接拒絕，絕不自動放行。
+- **網頁／手機審批（`gate/approval_web.py`）**：由閘門程序直接提供，預設僅監聽 `127.0.0.1:8787`（可搭配 SSH tunnel 或 Tailscale 由手機開啟一鍵批准／拒絕／喊停）。每次請求綁定一次性隨機權杖並須通過 root 密鑰驗證，防 `aiagent` 自批、防偽造、防重放；審批逾時預設拒絕（預設 120 秒）；稽核紀錄會記載審批者與審批管道（`terminal`／`web`／`timeout`）。可選用 `ntfy` 或通用 webhook 推播（預設關閉，推播內容絕不含密鑰或權杖）。終端機審批完全保留；「自我終結」的「恢復」仍僅限閘門終端機。
+- **代理感知來源查證（`gate/gate.py`）**：支援 `HTTP_PROXY`／`HTTPS_PROXY`／`NO_PROXY` 與設定檔 `source_verification`，無論直連或經代理，於 DNS 解析後及重新導向後仍一律封鎖內部、私有、迴路與連結本地位址。
 
 ## MCP 伺服器
 

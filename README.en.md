@@ -4,26 +4,31 @@ Author: Messiah Chen (Messiah D, GitHub @numenaslan-cell)
 
 [中文 README](README.md)
 
-This repository contains the full text of the "AI Constitution" (compiled version of 2026-12-14) and the enforcement code in its appendix: a gate for high-risk actions by AI. AI tools assisted in drafting, but the concepts and decisions belong to the author.
+This repository contains the full text of the "AI Constitution" (2026-12-25 edition, Articles 1–16 plus supplementary rules) and the enforcement code in its appendix: an OS-enforced gate for high-risk actions by AI. AI tools assisted in drafting, but the concepts and decisions belong to the author.
 
 The constitution text itself is in Chinese ([CONSTITUTION.md](CONSTITUTION.md)). If this translation and the Chinese text differ, the Chinese text prevails.
 
 ## Contents
 
-- [CONSTITUTION.md](CONSTITUTION.md): full text of the constitution (Articles 1 to 14, supplementary six-bit state rules, amendment and editing log, appendix code)
+- [CONSTITUTION.md](CONSTITUTION.md): full text of the constitution (Articles 1 to 16, supplementary six-bit state rules, amendment and editing log, appendix code)
 - `install.sh`: one-command Linux installer and manager wrapping `gate/setup.sh`, installing `mcp_gate.py`, creating a tightly scoped `/etc/sudoers.d/aigate-mcp` (validated with `visudo`), running `doctor` checks, printing Claude Desktop / Cursor MCP configs, and `uninstall`
 - `demo/install-test.sh`: end-to-end test for `install.sh` (run as root inside the demo VM)
 - `Dockerfile` / `docker-compose.yml`: zero-host-touch Docker tryout image (for quick evaluation only; see security boundary below)
 - `gate/gate.py`: the gate itself
 - `gate/gate_plus.py`: supplementary code (six-bit supplementary rules, exception for looking up personal data, interface for external tools)
 - `gate/gate_strict.py`: verification code (source verification has been moved into gate.py; this file is kept for compatibility and behaves the same as gate_plus.py)
+- `gate/adapters.py`: pluggable action adapters & root-only config loader (disabled by default; enabled only via `0600 root:root` `/etc/aigate/config.json`; includes HTTPS allowlisted Webhook POST adapter and `spend` amount/currency/per-action & daily cap enforcement)
+- `gate/approval_web.py`: built-in web & mobile approval UI and optional push notifications (listens on `127.0.0.1:8787` by default; root-only secret + per-request one-time token; timeout defaults to reject)
 - `demo/verify-test.sh`: source verification test (run as root inside the demo VM; `MODE=local` uses a local HTTP server inside the VM as the source)
 - `gate/setup.sh`: account isolation script (Linux only); also enables system auditing (auditd) for the aiagent and aigate accounts and installs the launcher `/usr/local/bin/ai-run`
 - `demo/bypass-test.sh`: same-account bypass test (run as root inside the demo VM; `demo/demo-run.sh` runs it after the demo)
+- `demo/adapter-test.sh`: pluggable adapter and `spend` cap end-to-end test (run as root inside the demo VM)
+- `demo/approval-web-test.sh`: web/mobile approval, anti-self-approval, anti-forgery, anti-replay, timeout, and push safety test (run as root inside the demo VM)
+- `demo/proxy-verify-test.sh`: proxy-aware source verification and private/loopback/link-local/redirect blocking test
 - [demo/](demo/README.md): demonstrates the gate and system auditing in a qemu virtual machine (demo-setup.sh builds it from scratch; demo-start.sh / demo-run.sh / demo-stop.sh start, run and shut it down)
 - [mcp/](mcp/README.md): MCP server (stdio, Python standard library only) that lets AI tools such as Claude Desktop and Cursor send actions to the gate through its Unix socket
 
-The code was extracted from the original docx. After gate.py, gate_plus.py and gate_strict.py were modified on 2026-12-15, the SHA-256 values of these three files were updated; setup.sh gained system auditing on 2026-12-15 and its checksum was updated. Check with `sha256sum gate/*`. Under Article 11, if the code and the articles disagree, the articles prevail.
+On 2026-12-25 all files under `gate/` were updated and `adapters.py` and `approval_web.py` were added; the appendix and SHA-256 checksums in `CONSTITUTION.md` were updated accordingly. Check with `sha256sum gate/*`. Under Article 11, if the code and the articles disagree, the articles prevail.
 
 ## Design
 
