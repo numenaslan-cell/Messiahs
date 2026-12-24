@@ -61,6 +61,8 @@ class GatePlus(Gate):
         if decision == "timeout":
             self.write("rejected", action=action, channel="timeout", approver="system", reason="審批逾時", request_id=req_id)
             return {"ok": False, "reason": "審批逾時，預設拒絕"}
+        if decision == "voided":
+            return {"ok": False, "reason": "待審批請求已作廢（審批密鑰輪替或網頁審批停用），視為拒絕"}
         if decision != "approved":
             self.write("rejected", action=action, channel=channel, approver=approver, request_id=req_id)
             return {"ok": False, "reason": "用戶未批准"}

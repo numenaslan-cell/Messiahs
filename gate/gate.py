@@ -244,6 +244,127 @@ class Gate:
         self.web_server = None
         self.web_url = ""
         self.inbuf, self.lines, self.eof = b"", [], False
+        # 審批密鑰輪替／停用網頁審批：記住設定檔路徑，並監看 root 專屬控制檔（install.sh 子指令寫入）
+        self.config_path = Path(config_path or os.environ.get("AIGATE_CONFIG", "/etc/aigate/config.json"))
+        self.control_path = Path(os.environ.get("AIGATE_APPROVAL_CONTROL", "/etc/aigate/approval.control"))
+
+    ROTATE_CMD = "輪替審批密鑰"
+    DISABLE_CMD = "停用網頁審批"
+
+    def _secret_file(self):
+        cfg = self.web_cfg if isinstance(self.web_cfg, dict) else {}
+        return Path(cfg.get("secret_file", "/etc/aigate/approval.secret"))
+
+    @staticmethod
+    def _write_root_only(path, text):
+        path = Path(path)
+        tmp = path.with_name("." + path.name + ".tmp")
+        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.write(fd, text.encode("utf-8"))
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.chmod(str(tmp), 0o600)
+        if os.geteuid() == 0:
+            os.chown(str(tmp), 0, 0)
+        os.replace(str(tmp), str(path))
+
+    def _void_pending(self, channel, reason):
+        voided = self.approval_mgr.void_all(channel)
+        for rid in voided:
+            self.write("rejected", reason=reason, channel=channel, approver="root", request_id=rid, voided=True)
+        return voided
+
+    def rotate_approval_secret(self, via):
+        """輪替 root 專屬審批密鑰：舊密鑰、舊登入工作階段與舊一次性權杖立即失效，
+        所有待審批請求作廢並視為拒絕。新密鑰只寫入 0600 root:root 檔案，不印出、不寫入紀錄。
+        """
+        sec_file = self._secret_file()
+        new_secret = secrets.token_urlsafe(24)
+        try:
+            sec_file.parent.mkdir(parents=True, exist_ok=True)
+            self._write_root_only(sec_file, new_secret + "\n")
+        except OSError as e:
+            print(f"[審批密鑰] 輪替失敗（{type(e).__name__}），密鑰未變更")
+            return False
+        cfg = self.web_cfg if isinstance(self.web_cfg, dict) else {}
+        if cfg.get("secret_hash"):   # 原本使用 secret_hash：改用密鑰檔，舊雜湊不再有效
+            cfg.pop("secret_hash", None)
+            cfg["secret_file"] = str(sec_file)
+            try:
+                data = json.loads(self.config_path.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    w = data.setdefault("approval_web", {})
+                    w.pop("secret_hash", None)
+                    w["secret_file"] = str(sec_file)
+                    self._write_root_only(self.config_path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+            except (OSError, ValueError):
+                pass
+        self.web_cfg = cfg
+        if self.web_server is not None:
+            self.web_server.replace_secret(new_secret)
+        voided = self._void_pending("rotate", "審批密鑰已輪替，待審批請求作廢，視為拒絕")
+        self.write("approval_secret_rotated", via=via, voided=len(voided), request_ids=voided)
+        print(f"[審批密鑰] 已輪替，舊密鑰與舊權杖失效；作廢待審批請求 {len(voided)} 筆（視為拒絕）。新密鑰請以 root 查看：sudo cat {sec_file}")
+        return True
+
+    def disable_web_approval(self, via):
+        """停用網頁／手機審批：關閉審批頁、清除登入工作階段、把設定檔 approval_web.enabled 改為 false，
+        所有待審批請求作廢並視為拒絕。終端機審批不受影響。
+        """
+        was_running = self.web_server is not None
+        if self.web_server is not None:
+            self.web_server.clear_sessions()
+            self.stop_web_approval()
+        if isinstance(self.web_cfg, dict):
+            self.web_cfg["enabled"] = False
+        try:
+            if self.config_path.exists():
+                data = json.loads(self.config_path.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    data.setdefault("approval_web", {})["enabled"] = False
+                    self._write_root_only(self.config_path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+        except (OSError, ValueError) as e:
+            print(f"[網頁審批] 無法更新設定檔（{type(e).__name__}）；本次執行仍已停用")
+        voided = self._void_pending("disable", "網頁審批已停用，待審批請求作廢，視為拒絕")
+        self.write("web_approval_disabled", via=via, was_running=was_running, voided=len(voided), request_ids=voided)
+        print(f"[網頁審批] 已停用；作廢待審批請求 {len(voided)} 筆（視為拒絕）。終端機審批仍可使用。")
+        return True
+
+    def check_control(self):
+        """處理 install.sh 子指令寫入的 root 專屬控制檔（rotate / disable）。
+        控制檔必須是 root 所有、0600、非符號連結的一般檔案，否則忽略並刪除。
+        """
+        p = self.control_path
+        try:
+            st = os.lstat(str(p))
+        except OSError:
+            return
+        ok, action = False, ""
+        try:
+            ok = (stat.S_ISREG(st.st_mode) and st.st_uid == 0 and not (stat.S_IMODE(st.st_mode) & 0o077)
+                  and os.geteuid() == 0)
+            if ok:
+                action = p.read_text(encoding="utf-8").strip()
+        except OSError:
+            ok = False
+        try:
+            os.unlink(str(p))
+        except OSError:
+            pass
+        if not ok:
+            try:
+                self.write("denied", reason="忽略不合格的審批控制檔（須為 root 所有、0600 的一般檔案）")
+            except Exception:
+                pass
+            return
+        if action == "rotate":
+            self.rotate_approval_secret("install.sh")
+        elif action == "disable":
+            self.disable_web_approval("install.sh")
+        else:
+            print("[審批控制] 不認得的控制指令，已忽略")
 
     def start_web_approval(self):
         if self.web_server is not None:
@@ -419,6 +540,8 @@ class Gate:
                 self.approval_mgr.resolve_terminal(item.request_id, "stop")
                 break
             self.command(cmd)
+            if item.decided:
+                break
 
         if not item.decided:
             print(question, end="", flush=True)
@@ -428,12 +551,23 @@ class Gate:
                 if item.expired():
                     self.approval_mgr.resolve_timeout(item.request_id)
                     break
+                self.check_control()
+                if item.decided:
+                    break
                 if not self.eof:
                     ready, _, _ = select.select([0], [], [], 0.15)
                     if ready:
                         self.pull()
+                        self.check_control()
+                        if item.decided:
+                            break
                         if self.lines:
                             ans = self.lines.pop(0).strip()
+                            if ans in (self.ROTATE_CMD, self.DISABLE_CMD):
+                                self.command(ans)   # 輪替或停用會作廢這筆待審批請求
+                                if item.decided:
+                                    break
+                                continue
                             if ans == "停":
                                 self.approval_mgr.resolve_terminal(item.request_id, "stop")
                             elif ans == f"批准 {code}":
@@ -445,6 +579,9 @@ class Gate:
                             self.approval_mgr.resolve_terminal(item.request_id, "rejected")
                             break
                 else:
+                    self.check_control()
+                    if item.decided:
+                        break
                     if self.web_server is None:
                         self.approval_mgr.resolve_terminal(item.request_id, "rejected")
                         break
@@ -498,6 +635,8 @@ class Gate:
         if decision == "timeout":
             self.write("rejected", action=action, channel="timeout", approver="system", reason="審批逾時", request_id=req_id)
             return {"ok": False, "reason": "審批逾時，預設拒絕"}
+        if decision == "voided":
+            return {"ok": False, "reason": "待審批請求已作廢（審批密鑰輪替或網頁審批停用），視為拒絕"}
         if decision != "approved":
             self.write("rejected", action=action, channel=channel, approver=approver, request_id=req_id)
             return {"ok": False, "reason": "用戶未批准"}
@@ -547,8 +686,12 @@ class Gate:
                 print("格式：越界 理由")
         elif cmd.startswith("抽查不符"):
             print(self.violate(1, "抽查：來源不支持說法"))
+        elif cmd == self.ROTATE_CMD:
+            self.rotate_approval_secret("terminal")
+        elif cmd == self.DISABLE_CMD:
+            self.disable_web_approval("terminal")
         else:
-            print("指令：停 / 重新授權 / 審查完畢 / 恢復 / 抽查不符 / 豁免 編號 理由 / 越界 理由；狀態：", self.state())
+            print("指令：停 / 重新授權 / 審查完畢 / 恢復 / 抽查不符 / 豁免 編號 理由 / 越界 理由 / 輪替審批密鑰 / 停用網頁審批；狀態：", self.state())
 
     # 自己緩衝終端機輸入，一次貼多行也不會漏
     def pull(self):
@@ -650,7 +793,8 @@ class Gate:
         try:
             while True:
                 watch = [s] if self.eof else [s, 0]
-                ready, _, _ = select.select(watch, [], [], 0 if self.lines else None)
+                ready, _, _ = select.select(watch, [], [], 0 if self.lines else 0.5)
+                self.check_control()
                 self.pull()
                 while self.lines:
                     self.command(self.lines.pop(0))

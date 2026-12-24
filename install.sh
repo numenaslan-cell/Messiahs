@@ -5,6 +5,8 @@
 #   sudo ./install.sh doctor [--mcp-user USER] [--socket PATH] [--require-running]
 #        ./install.sh mcp-config [--gate gate_plus|gate_strict|gate]
 #   sudo ./install.sh uninstall [--yes] [--purge-data]
+#   sudo ./install.sh rotate-approval-secret
+#   sudo ./install.sh disable-web-approval
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -46,6 +48,18 @@ Messiahs 一鍵安裝與管理腳本（Linux）
       移除 /etc/sudoers.d/aigate-mcp、/usr/local/bin/ai-run、/usr/local/bin/aigate-start、
       /opt/aigate、/etc/aigate 與 audit 規則檔。預設保留 /srv/aigate 紀錄與受保護資料；
       加 --purge-data 才會一併清除 /srv/aigate 與 /run/aigate。
+
+  sudo ./install.sh rotate-approval-secret
+      輪替 root 專屬審批密鑰 /etc/aigate/approval.secret（手機遺失或密鑰外洩時使用）。
+      閘門執行中時交由閘門處理：舊密鑰、舊登入工作階段與舊一次性權杖立即失效，
+      所有待審批請求作廢並視為拒絕，並寫入閘門紀錄。閘門未執行時直接更換密鑰檔。
+      新密鑰不會印出，也不會寫入任何紀錄；請以 root 查看：sudo cat /etc/aigate/approval.secret
+      同樣的操作也可在閘門終端機輸入「輪替審批密鑰」。
+
+  sudo ./install.sh disable-web-approval
+      停用網頁／手機審批（設定檔 approval_web.enabled 改為 false）。閘門執行中時會關閉審批頁，
+      所有待審批請求作廢並視為拒絕，並寫入閘門紀錄。終端機審批不受影響。
+      同樣的操作也可在閘門終端機輸入「停用網頁審批」。
 EOF
 }
 
@@ -619,12 +633,77 @@ cmd_uninstall() {
   echo "[NOTE] 若 auditd 規則已鎖定（-e 2），需重新開機才會解除目前記憶體中的規則（若要重新安裝也請先重開機）；aigate／aiagent 帳號亦保留未刪。"
 }
 
+CONTROL_FILE="$CONF_DIR/approval.control"
+
+gate_running() {
+  pgrep -f "python3.* /opt/aigate/gate(_plus|_strict)?\.py" >/dev/null 2>&1
+}
+
+# 寫入 root 專屬控制檔（0600），交給執行中的閘門處理，並等待閘門讀取
+send_approval_control() {
+  local action="$1" i
+  rm -f "$CONTROL_FILE"
+  ( umask 077 && printf '%s\n' "$action" > "$CONTROL_FILE" )
+  chown root:root "$CONTROL_FILE"
+  chmod 0600 "$CONTROL_FILE"
+  for i in $(seq 1 50); do
+    [ -e "$CONTROL_FILE" ] || return 0
+    sleep 0.2
+  done
+  rm -f "$CONTROL_FILE"
+  echo "錯誤：閘門在 10 秒內沒有處理控制指令，請確認閘門是否正常執行，或改在閘門終端機操作。" >&2
+  return 1
+}
+
+write_new_secret() {
+  local tmp="$CONF_DIR/.approval.secret.tmp.$"
+  ( umask 077 && python3 -c 'import secrets; print(secrets.token_urlsafe(24))' > "$tmp" )
+  chown root:root "$tmp"
+  chmod 0600 "$tmp"
+  mv -f "$tmp" "$SECRET_FILE"
+}
+
+cmd_rotate_approval_secret() {
+  require_linux_root "rotate-approval-secret"
+  install -d -o root -g root -m 0755 "$CONF_DIR"
+  if gate_running; then
+    send_approval_control rotate || exit 1
+    echo "[OK] 已請執行中的閘門輪替審批密鑰（舊密鑰、舊工作階段與舊權杖失效；待審批請求作廢並視為拒絕，已記入閘門紀錄）。"
+  else
+    write_new_secret
+    if [ -f "$JSON_CONF" ] && grep -q '"secret_hash"' "$JSON_CONF"; then
+      python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); w=d.get("approval_web") or {}; w.pop("secret_hash", None); w["secret_file"]=sys.argv[2]; d["approval_web"]=w; open(p,"w").write(json.dumps(d,indent=2,ensure_ascii=False)+"\n")' "$JSON_CONF" "$SECRET_FILE"
+      chown root:root "$JSON_CONF"; chmod 0600 "$JSON_CONF"
+    fi
+    echo "[OK] 閘門未執行，已直接更換審批密鑰（目前沒有待審批請求）。"
+  fi
+  echo "     新密鑰未印出；請以 root 查看：sudo cat $SECRET_FILE"
+}
+
+cmd_disable_web_approval() {
+  require_linux_root "disable-web-approval"
+  install -d -o root -g root -m 0755 "$CONF_DIR"
+  if gate_running; then
+    send_approval_control disable || exit 1
+    echo "[OK] 已請執行中的閘門停用網頁／手機審批（待審批請求作廢並視為拒絕，已記入閘門紀錄）。"
+  else
+    if [ -f "$JSON_CONF" ]; then
+      python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d.setdefault("approval_web",{})["enabled"]=False; open(p,"w").write(json.dumps(d,indent=2,ensure_ascii=False)+"\n")' "$JSON_CONF"
+      chown root:root "$JSON_CONF"; chmod 0600 "$JSON_CONF"
+    fi
+    echo "[OK] 閘門未執行，已在設定檔停用網頁／手機審批（目前沒有待審批請求）。"
+  fi
+  echo "     終端機審批不受影響。重新啟用：sudo $REPO_DIR/install.sh install --enable-web-approval"
+}
+
 sub="${1:-}"
 case "$sub" in
   install)    shift; cmd_install "$@" ;;
   doctor)     shift; cmd_doctor "$@" ;;
   mcp-config) shift; cmd_mcp_config "$@" ;;
   uninstall)  shift; cmd_uninstall "$@" ;;
+  rotate-approval-secret) shift; cmd_rotate_approval_secret "$@" ;;
+  disable-web-approval)   shift; cmd_disable_web_approval "$@" ;;
   -h|--help|"") usage; [ -n "$sub" ] && exit 0 || exit 1 ;;
   *) echo "未知子指令：$sub" >&2; usage; exit 1 ;;
 esac

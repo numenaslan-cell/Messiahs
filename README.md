@@ -24,6 +24,7 @@
 - `demo/mcp-test.sh`：MCP 伺服器端對端測試（在 demo VM 內以 root 執行）
 - `demo/adapter-test.sh`：外部轉接器與 `spend` 單次／每日上限端對端測試（在 demo VM 內以 root 執行）
 - `demo/approval-web-test.sh`：網頁／手機審批、防自批、防偽造、防重放、逾時與推播安全測試（在 demo VM 內以 root 執行）
+- `demo/approval-rotate-test.sh`：審批密鑰輪替與停用網頁審批測試（在 demo VM 內以 root 執行）
 - `demo/proxy-verify-test.sh`：代理感知來源查證與私有／迴路／連結本地／重新導向封鎖測試
 - [demo/](demo/README.md)：在 qemu 虛擬機裡示範閘門與系統稽核（demo-setup.sh 從零建立，demo-start.sh／demo-run.sh／demo-stop.sh 啟動、示範、關機）
 
@@ -147,6 +148,7 @@ AI 經 socket 送的請求格式（摘自代碼說明）：
   - `/etc/aigate/approval.secret`：網頁／手機審批專用密鑰（啟動後由 `sudo cat /etc/aigate/approval.secret` 查看）。
 - **可插拔外部轉接器（`gate/adapters.py`）**：`send_external`、`spend`、`publish` 預設全部停用；未啟用時維持原行為一律不執行。內建通用 Webhook POST 轉接器強制 HTTPS 與 `allowed_hosts` 白名單。`spend` 必須附明確 `amount` 與 `currency`，並受 `per_action_cap` 與 `daily_cap`（依防竄改 `log.jsonl` 計算）限制；超限一律直接拒絕，絕不自動放行。
 - **網頁／手機審批（`gate/approval_web.py`）**：由閘門程序直接提供，預設僅監聽 `127.0.0.1:8787`（可搭配 SSH tunnel 或 Tailscale 由手機開啟一鍵批准／拒絕／喊停）。每次請求綁定一次性隨機權杖並須通過 root 密鑰驗證，防 `aiagent` 自批、防偽造、防重放；審批逾時預設拒絕（預設 120 秒）；稽核紀錄會記載審批者與審批管道（`terminal`／`web`／`timeout`）。可選用 `ntfy` 或通用 webhook 推播（預設關閉，推播內容絕不含密鑰或權杖）。終端機審批完全保留；「自我終結」的「恢復」仍僅限閘門終端機。
+- **審批密鑰輪替與停用網頁審批（手機遺失或密鑰外洩時）**：只能由 root 執行，AI 帳號不能觸發或阻止。指令：`sudo ./install.sh rotate-approval-secret`、`sudo ./install.sh disable-web-approval`，或在閘門終端機輸入「輪替審批密鑰」／「停用網頁審批」。輪替後舊密鑰、舊登入工作階段與舊一次性權杖立即失效；輪替或停用時所有待審批請求立即作廢並視為拒絕，並寫入閘門紀錄（紀錄不含密鑰）。新密鑰不會印出，請以 `sudo cat /etc/aigate/approval.secret` 查看。停用後終端機審批仍可使用；重新啟用：`sudo ./install.sh install --enable-web-approval`。測試：`demo/approval-rotate-test.sh`。
 - **代理感知來源查證（`gate/gate.py`）**：支援 `HTTP_PROXY`／`HTTPS_PROXY`／`NO_PROXY` 與設定檔 `source_verification`，無論直連或經代理，於 DNS 解析後及重新導向後仍一律封鎖內部、私有、迴路與連結本地位址。
 
 ## MCP 伺服器

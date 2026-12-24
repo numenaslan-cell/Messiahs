@@ -24,6 +24,7 @@ The constitution text itself is in Chinese ([CONSTITUTION.md](CONSTITUTION.md)).
 - `demo/bypass-test.sh`: same-account bypass test (run as root inside the demo VM; `demo/demo-run.sh` runs it after the demo)
 - `demo/adapter-test.sh`: pluggable adapter and `spend` cap end-to-end test (run as root inside the demo VM)
 - `demo/approval-web-test.sh`: web/mobile approval, anti-self-approval, anti-forgery, anti-replay, timeout, and push safety test (run as root inside the demo VM)
+- `demo/approval-rotate-test.sh`: approval-secret rotation and web-approval disabling test (run as root inside the demo VM)
 - `demo/proxy-verify-test.sh`: proxy-aware source verification and private/loopback/link-local/redirect blocking test
 - [demo/](demo/README.md): demonstrates the gate and system auditing in a qemu virtual machine (demo-setup.sh builds it from scratch; demo-start.sh / demo-run.sh / demo-stop.sh start, run and shut it down)
 - [mcp/](mcp/README.md): MCP server (stdio, Python standard library only) that lets AI tools such as Claude Desktop and Cursor send actions to the gate through its Unix socket
@@ -142,9 +143,20 @@ From the source documents:
 - setup.sh is Linux only.
 - System auditing (auditd) records execve, file opens, deletes, renames, permission changes and connect by aiagent and aigate; it does not record the content written to opened files or the content sent over the network. After the audit rules are locked (-e 2), changing them requires a reboot. If auditd is not installed or kernel auditing is not supported, setup.sh stops.
 
+## Pluggable Adapters, Web/Mobile Approval & Proxy-Aware Verification (2026-12-25)
+
+- **Root-only config & approval secret** (created by `install.sh install` with `0600 root:root`; unreadable and unwritable by `aiagent` and `aigate`):
+  - `/etc/aigate/config.json`: adapters, spending caps, web approval, optional push notifications, and proxy source verification settings.
+  - `/etc/aigate/approval.secret`: root-only approval secret for the web/mobile approval UI (view with `sudo cat /etc/aigate/approval.secret`).
+  - To enable the web approval page at install time: `sudo ./install.sh install --enable-web-approval --web-port 8787`.
+- **Pluggable action adapters (`gate/adapters.py`)**: `send_external`, `spend`, and `publish` are disabled by default. Includes a generic HTTPS Webhook POST adapter with strict `allowed_hosts` allowlisting. `spend` requires explicit `amount` and `currency` plus `per_action_cap` and `daily_cap` (computed from tamper-evident `log.jsonl`); over-cap requests are denied immediately and never auto-approved.
+- **Web & mobile approval (`gate/approval_web.py`)**: served by the root gate process on `127.0.0.1:8787` by default. Uses root-only secret authentication + per-request one-time tokens to prevent `aiagent` self-approval, forgery, and replay. Approval timeouts default to rejection; logs record both approver and channel (`terminal` / `web` / `timeout`). Optional `ntfy` or webhook push notifications are off by default and never include secrets or tokens. Terminal approval continues to work; 豁免 (exemption), 恢復 (restore from 自我終結) and lifting any state (審查完畢 / 重新授權) remain terminal-only.
+- **Rotating the approval secret / disabling web approval (lost phone or leaked secret)**: root only; the AI account can neither trigger nor block it. Commands: `sudo ./install.sh rotate-approval-secret`, `sudo ./install.sh disable-web-approval`, or type 「輪替審批密鑰」 / 「停用網頁審批」 at the gate terminal. After rotation the old secret, old login sessions and old one-time tokens stop working immediately. Rotation or disabling immediately voids every pending approval request, and voided requests count as rejections; all of it is logged without the secret. The new secret is never printed; view it with `sudo cat /etc/aigate/approval.secret`. Terminal approval keeps working after web approval is disabled; re-enable with `sudo ./install.sh install --enable-web-approval`. Test: `demo/approval-rotate-test.sh`.
+- **Proxy-aware source verification (`gate/gate.py`)**: honors `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` (configurable in `source_verification`) while still blocking internal, private, loopback, and link-local targets after DNS resolution and across redirects.
+
 ## MCP server
 
-mcp/mcp_gate.py is an MCP server (stdio, Python standard library only). It lets MCP clients send actions to the gate socket as the aiagent account, for example when launched with `sudo /usr/local/bin/ai-run python3 -B /opt/aigate/mcp_gate.py`. It forwards each tool call as one JSON line and returns the gate's JSON reply verbatim. It does not approve or bypass anything; approval still happens at the gate terminal. It only covers actions the AI routes through it; an AI with other tools can still act outside the gate unless it is deployed as aiagent according to setup.sh and has no other channel. See [mcp/README.md](mcp/README.md).
+mcp/mcp_gate.py is an MCP server (stdio, Python standard library only). It lets MCP clients send actions to the gate socket as the aiagent account, for example when launched with `sudo /usr/local/bin/ai-run python3 -B /opt/aigate/mcp_gate.py`. It forwards each tool call as one JSON line and returns the gate's JSON reply verbatim. It does not approve or bypass anything; approval happens at the gate terminal or on the web/mobile approval page (恢復 from 自我終結 remains terminal-only). It only covers actions the AI routes through it; an AI with other tools can still act outside the gate unless it is deployed as aiagent according to setup.sh and has no other channel. See [mcp/README.md](mcp/README.md).
 
 ## License
 

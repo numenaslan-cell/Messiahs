@@ -189,6 +189,23 @@ class ApprovalManager:
             self._pending.pop(request_id, None)
             self._history.add(request_id)
 
+    def void_all(self, channel):
+        """輪替審批密鑰或停用網頁審批時，作廢所有尚未決定的待審批請求（視為拒絕）。
+        同時換掉每筆請求的一次性權杖，舊權杖一律失效。回傳被作廢的 request_id 清單。
+        """
+        voided = []
+        with self._lock:
+            for item in list(self._pending.values()):
+                if item.decided:
+                    continue
+                item.decided = True
+                item.decision = {"decision": "voided", "channel": channel, "approver": "root"}
+                item.web_token = secrets.token_urlsafe(24)
+                self._history.add(item.request_id)
+                item.event.set()
+                voided.append(item.request_id)
+        return voided
+
 
 def send_push_notification(push_cfg, item, default_approval_url):
     """選用推播通知（ntfy 或通用 webhook）。預設關閉；絕不夾帶密鑰或一次性權杖。"""
@@ -489,6 +506,18 @@ class ApprovalWebServer:
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()
         return self
+
+    def replace_secret(self, secret_stored):
+        """換上新的審批密鑰，並讓所有既有登入工作階段失效。"""
+        if not secret_stored:
+            raise ValueError("新的審批密鑰不可為空")
+        with self._lock:
+            self.secret_stored = secret_stored
+            self._sessions.clear()
+
+    def clear_sessions(self):
+        with self._lock:
+            self._sessions.clear()
 
     def stop(self):
         if self._server:
