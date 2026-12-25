@@ -3,7 +3,7 @@
 # 驗證：install（含最小權限 sudoers）、doctor、mcp-config、非 root 使用者 sudoers 邊界、
 # 重跑 install 冪等性、gate 模式警告，以及 uninstall 清理。
 set -u
-REPO=${REPO:-/root/Messiahs}
+REPO=${REPO:-$(cd "$(dirname "$0")/.." && pwd)}
 TEST_USER=${TEST_USER:-mcpdev}
 D=/var/lib/aigate-demo
 SOCK=/run/aigate/gate.sock

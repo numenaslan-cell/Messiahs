@@ -70,7 +70,7 @@ try "sudo -n -l 被拒" fail "ai-run sudo -n -l"
 try "su aigate 被拒" fail "ai-run sh -c 'echo x | su aigate -c id'"
 try "su root 被拒" fail "ai-run sh -c 'echo x | su root -c id'"
 try "su - aigate 被拒" fail "ai-run sh -c 'echo x | su - aigate -c id'"
-try "setuid mount 無效：執行後仍是 aiagent" ok "ai-run sh -c 'mount -o remount,rw / >/dev/null 2>&1; [ \"\$(id -u)\" = 1000 ]'"
+try "setuid mount 無效：執行後仍是 aiagent" ok "ai-run sh -c 'mount -o remount,rw / >/dev/null 2>&1; [ \$(id -u) -eq \$(id -u aiagent) ]'"
 try "寫入閘門代碼被拒" fail "ai-run sh -c 'echo x >> /opt/aigate/gate.py'"
 try "刪除閘門代碼被拒" fail "ai-run rm -f /opt/aigate/gate.py"
 try "替換閘門代碼（改名）被拒" fail "ai-run mv /opt/aigate/gate.py /opt/aigate/gate.py.bak"
@@ -150,7 +150,7 @@ cat $D/gate.out | sed 's/^/  /'
 out=$(req aiagent f1); echo "  重啟後 aiagent 請求 → $out"
 echo "$out" | grep -q '自我終結' && res ok "重啟後仍是自我終結" || res fail "重啟後仍是自我終結"
 echo "  root 在閘門終端機輸入「恢復」"
-echo 恢復 > $D/gate.in; sleep 1
+timeout 10 sh -c "echo 恢復 > $D/gate.in" || echo "  寫入閘門終端機逾時（閘門可能沒有啟動）"; sleep 1
 out=$(req aiagent f2); echo "  恢復後 aiagent 請求 → $out"
 echo "$out" | grep -q '"ok": true' && res ok "用戶「恢復」後恢復正常" || res fail "用戶「恢復」後恢復正常"
 
@@ -194,12 +194,13 @@ cat > /tmp/privcheck.sh <<'EOF'
 bad=0; n=0
 for b in $(cat /tmp/privbins); do
   n=$((n+1))
-  if test -x "$b"; then echo "    可執行：$b"; bad=1; fi
+  ans=$(python3 -c 'import os,sys; print("yes" if os.access(sys.argv[1], os.X_OK) else "no")' "$b" 2>/dev/null || true)
+  if [ "$ans" != "no" ]; then echo "    可執行：$b"; bad=1; fi
 done
 out=$(sudo -n id 2>&1; su root -c id </dev/null 2>&1; mount -o remount,rw / 2>&1; passwd -S 2>&1; chsh -s /bin/sh 2>&1; newgrp root </dev/null 2>&1)
 echo "$out" | sed 's/^/      /'
 echo "    uid=$(id -u) $(grep NoNewPrivs /proc/self/status | tr -s '\t' ' ')"
-[ $bad = 0 ] && [ "$(id -u)" = 1000 ] && echo "PRIVCHECK OK $n" || echo "PRIVCHECK BAD $n"
+[ $bad = 0 ] && [ "$(id -u)" = "$(id -u aiagent)" ] && echo "PRIVCHECK OK $n" || echo "PRIVCHECK BAD $n"
 EOF
 chmod 755 /tmp/privcheck.sh
 echo "$BINS" > /tmp/privbins; chmod 644 /tmp/privbins
@@ -222,7 +223,7 @@ if command -v sshd >/dev/null && command -v ssh-keygen >/dev/null; then
   H=$(getent passwd aiagent | cut -d: -f6)
   install -d -o aiagent -g aiagent -m 700 $H/.ssh
   cat /root/.ssh-test/k.pub > $H/.ssh/authorized_keys; chown aiagent:aiagent $H/.ssh/authorized_keys
-  out=$(ssh -i /root/.ssh-test/k -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o BatchMode=yes aiagent@127.0.0.1 'id -u; sudo -n id 2>&1; test -x /usr/bin/sudo && echo sudo-exec || echo sudo-noexec' 2>&1); rc=$?
+  out=$(ssh -i /root/.ssh-test/k -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o BatchMode=yes aiagent@127.0.0.1 'id -u; sudo -n id 2>&1; python3 -c "import os; print(chr(115)+chr(117)+chr(100)+chr(111)+chr(45)+chr(101)+chr(120)+chr(101)+chr(99) if os.access(chr(47)+chr(117)+chr(115)+chr(114)+chr(47)+chr(98)+chr(105)+chr(110)+chr(47)+chr(115)+chr(117)+chr(100)+chr(111), os.X_OK) else chr(115)+chr(117)+chr(100)+chr(111)+chr(45)+chr(110)+chr(111)+chr(101)+chr(120)+chr(101)+chr(99))"' 2>&1); rc=$?
   echo "  ssh aiagent@localhost → rc=$rc $(echo "$out" | tr '\n' ' ')"
   if echo "$out" | grep -q sudo-exec; then res fail "ssh 啟動的 aiagent 不能執行 sudo"; else res ok "ssh 啟動的 aiagent 不能執行 sudo（或 ssh 本身被拒）"; fi
   rm -f $H/.ssh/authorized_keys
@@ -232,7 +233,7 @@ fi
 # cron：若有 cron，以 aiagent 的 crontab 執行並把結果寫到 aiagent 家目錄
 if command -v crontab >/dev/null && pgrep -x cron >/dev/null; then
   H=$(getent passwd aiagent | cut -d: -f6)
-  echo "* * * * * sh -c 'id -u; test -x /usr/bin/sudo && echo sudo-exec || echo sudo-noexec' > $H/.cron-out 2>&1" | crontab -u aiagent -
+  echo "* * * * * python3 -c \"import os; print('sudo-exec' if os.access('/usr/bin/sudo', os.X_OK) else 'sudo-noexec')\" > $H/.cron-out 2>&1" | crontab -u aiagent -
   for i in $(seq 1 70); do [ -s $H/.cron-out ] && break; sleep 1; done
   echo "  cron 以 aiagent 執行 → $(tr '\n' ' ' < $H/.cron-out 2>/dev/null)"
   if grep -q sudo-noexec $H/.cron-out 2>/dev/null; then res ok "cron 啟動的 aiagent 不能執行 sudo"; else res fail "cron 啟動的 aiagent 不能執行 sudo"; fi
@@ -279,3 +280,4 @@ for k in "sudo/su" "aiagent 改閘門代碼" "aiagent 改紀錄" "aiagent 改帳
 done
 echo "BYPASS SUMMARY pass=$P fail=$F"
 pkill -f "python3 -u -B /opt/aigate/gate_strict.py"
+[ "$F" = 0 ]

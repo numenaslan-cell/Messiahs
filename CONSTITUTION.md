@@ -143,6 +143,7 @@
 - 2026-12-25：四項修正：第九條「用戶」原句「批准、豁免、恢復只在閘門終端機或用戶指定的管道下達才有效」改為批准可在閘門終端機或以 root 專屬審批密鑰驗證的網頁／手機審批頁下達，豁免、恢復與解除任何狀態只在閘門終端機有效（代碼中豁免只接受閘門終端機輸入）；第十六條第三順位「第五條『凍結』」改為「第八條與第二章規則五的『凍結』」；第二章末段「執行代碼未部署，目前只是自律，不是強制攔截」改為「執行代碼部署前只是自律，不是強制攔截；部署後由閘門強制攔截」；第九條增列「審批密鑰遺失或外洩」，並在代碼加入閘門終端機指令「輪替審批密鑰」「停用網頁審批」與 install.sh 子指令 rotate-approval-secret、disable-web-approval，輪替或停用時待審批請求作廢並視為拒絕，全部記入紀錄且不記錄密鑰；新增 demo/approval-rotate-test.sh。附錄代碼與檢查碼更新。用戶指示「四項都改，測完推上去」。
 - 2026-12-25：憲法附錄精簡：移除附錄中 gate.py、gate_plus.py、gate_strict.py、adapters.py、approval_web.py、setup.sh 的代碼全文，改為列出各執行代碼檔案、repo 內路徑、SHA-256 與連結的表格；第十一條「以 SHA-256 核對」不變。新增 demo/verify-checksums.sh 與 install.sh verify-checksums 核對附錄表格。第九條「批准」增列：審批頁預設只監聽本機，經加密通道從手機遠端連入時仍須以 root 專屬審批密鑰驗證並受錯誤次數限制；綁定非本機位址時必須使用 HTTPS，否則拒絕啟動審批頁。條文原意未改。用戶指示「全部優化完成。在模擬驗證」。
 - 2026-12-25：第九條「批准」把遠端連入的例子改為建議使用 Cloudflare Tunnel 加上 Cloudflare Access，並寫明 Access 只是外層，不能取代 root 專屬審批密鑰與一次性權杖。附錄 SHA-256 隨執行代碼更新。用戶指示「全部優化完成。在模擬驗證」，其後補充「照建議：審批頁用 Cloudflare Tunnel 加 Access，安裝 Docker 和 Semgrep 外掛」。
+- 2026-12-25：gate/setup.sh 與 doctor 檢查 aiagent 能否執行 setuid／setgid／capabilities 程式時，不再使用 Ubuntu 上不看 ACL 的 test -x，改用會依 ACL 判斷的 os.access。檢查本身失敗時仍視為未限制並停止。限制方式不變：仍以 ACL 拿掉 aiagent 的執行權，aiagent 仍能執行時拒絕安裝。附錄 setup.sh 的 SHA-256 更新。用戶指示「修」。
 
 ## 附錄：執行代碼
 
@@ -157,4 +158,4 @@
 | `gate_strict.py（查證代碼，相容用）` | [`gate/gate_strict.py`](gate/gate_strict.py) | `8e60ec233d431062c0a51d4a33146981e3fed55168e915ff008d5765ff14027b` | 來源查證已併入 gate.py，三個閘門都強制查證；只能證明引文出現在該網頁，不能證明說法為真。 |
 | `adapters.py（外部行動轉接器）` | [`gate/adapters.py`](gate/adapters.py) | `14bca274a504f712224a21780c6488c1ae7c255462116afdc772f6b9fa3bc157` | 預設全部停用，僅能由 0600 root:root 設定檔啟用；內建 HTTPS 白名單 Webhook POST 轉接器與 spend 單次／每日上限檢查。 |
 | `approval_web.py（網頁／手機審批伺服器）` | [`gate/approval_web.py`](gate/approval_web.py) | `b214bf1cf820789d897d6efc05361c6491bdc195608a18d78ba33554b49c4d5f` | 由閘門程序監聽 127.0.0.1，以 root 專屬密鑰與每筆一次性權杖驗證審批，支援逾時預設拒絕與選用推播通知（絕不含密鑰）。 |
-| `setup.sh（帳號隔離腳本）` | [`gate/setup.sh`](gate/setup.sh) | `87f47ca95127e8beaead4ba5738c6f2579a18a9d723cde011e4cbeea106f091f` | 僅限 Linux，部署由用戶執行。 |
+| `setup.sh（帳號隔離腳本）` | [`gate/setup.sh`](gate/setup.sh) | `8409f3a5a9340edf9aee6500b94a8d56cb5cac5a4e539e8d8c2dc9f9adcad90f` | 僅限 Linux，部署由用戶執行。 |

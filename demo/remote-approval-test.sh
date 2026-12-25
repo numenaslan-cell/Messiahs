@@ -5,7 +5,7 @@
 # 驗證：非本機位址沒有 TLS 時拒絕啟動；TLS 私鑰權限過寬時拒絕；遠端無密鑰／錯密鑰不能看也不能批准；
 # 遠端以正確密鑰可一鍵批准；錯誤次數限制仍有效；install.sh remote-approval 只印說明。
 set -u
-REPO=${REPO:-/root/Messiahs}
+REPO=${REPO:-$(cd "$(dirname "$0")/.." && pwd)}
 LOG=/srv/aigate/log
 PROT=/srv/aigate/protected
 SOCK=/run/aigate/gate.sock
@@ -17,6 +17,9 @@ PROXY_PORT=18989
 SECRET_FILE=/etc/aigate/approval.secret
 CONF=/etc/aigate/config.json
 P=0; F=0
+if ! id mcpdev >/dev/null 2>&1; then
+  useradd --create-home --shell /usr/sbin/nologin mcpdev 2>/dev/null || useradd --create-home mcpdev
+fi
 res() { if [ "$1" = ok ]; then P=$((P+1)); echo "PASS $2"; else F=$((F+1)); echo "FAIL $2"; fi; }
 
 install -d -o root -g root -m 711 "$D"
@@ -246,6 +249,8 @@ PY
 doc=$(bash "$REPO/install.sh" doctor 2>&1 || true)
 printf '%s' "$doc" | grep -q '審批頁必須只監聽 127.0.0.1' && res ok "doctor 在 Tunnel 標記存在且審批頁綁定非本機時判定失敗" || res fail "doctor 未抓到非本機綁定"
 rm -f /etc/aigate/cloudflare-tunnel.enabled
+# 還原審批頁為只監聽本機，避免留下 host=0.0.0.0 讓後面的測試啟動閘門時被拒絕
+write_conf "127.0.0.1" "$PORT" ""
 rm -rf "$TMP"
 echo "REMOTE APPROVAL SUMMARY pass=$P fail=$F"
 [ "$F" = 0 ]

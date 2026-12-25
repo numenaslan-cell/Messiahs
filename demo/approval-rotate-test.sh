@@ -4,7 +4,7 @@
 # 新密鑰不出現在閘門輸出或紀錄、aiagent 不能執行輪替／停用也不能讀新密鑰、
 # 停用後網頁審批關閉且設定檔 enabled=false、停用後終端機審批仍可用、閘門終端機指令同樣有效。
 set -u
-REPO=${REPO:-/root/Messiahs}
+REPO=${REPO:-$(cd "$(dirname "$0")/.." && pwd)}
 LOG=/srv/aigate/log
 PROT=/srv/aigate/protected
 SOCK=/run/aigate/gate.sock

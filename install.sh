@@ -519,7 +519,8 @@ cmd_doctor() {
   while IFS= read -r b; do
     [ -f "$b" ] || continue
     suid_cnt=$((suid_cnt+1))
-    if runuser -u aiagent -- test -x "$b"; then
+    ans=$(runuser -u aiagent -- python3 -c 'import os,sys; print("yes" if os.access(sys.argv[1], os.X_OK) else "no")' "$b" 2>/dev/null || true)
+    if [ "$ans" != "no" ]; then
       suid_bad=$((suid_bad+1))
     fi
   done < <(find / -xdev \( -perm -4000 -o -perm -2000 \) -type f 2>/dev/null)

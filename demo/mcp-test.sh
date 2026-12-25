@@ -152,3 +152,4 @@ for g in gate.py gate_plus.py gate_strict.py; do
   stop_gate $g
 done
 echo "MCP SUMMARY pass=$P fail=$F"
+[ "$F" = 0 ]

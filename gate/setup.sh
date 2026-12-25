@@ -204,6 +204,16 @@ if ! command -v setfacl >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; t
   DEBIAN_FRONTEND=noninteractive apt-get install -y acl >/dev/null 2>&1 || true
 fi
 command -v setfacl >/dev/null 2>&1 || { echo "找不到 setfacl（acl），無法限制 setuid 程式，停止"; exit 1; }
+# 檢查某帳號是否能執行檔案。Ubuntu 的 coreutils 9.5 test -x 只看權限位元，不看 ACL，
+# 會把已被 ACL 拒絕的 setuid 程式誤判為可執行。改用 os.access，它會依 ACL 判斷。
+# 檢查程式本身失敗時視為仍可執行，避免誤判為已限制。
+user_can_exec() {
+  _u="$1"; _b="$2"
+  command -v python3 >/dev/null 2>&1 || return 0
+  _ans=$(runuser -u "$_u" -- python3 -c 'import os,sys; print("yes" if os.access(sys.argv[1], os.X_OK) else "no")' "$_b" 2>/dev/null) || return 0
+  [ "$_ans" = "no" ] && return 1
+  return 0
+}
 priv_bins() {
   find / -xdev \( -perm -4000 -o -perm -2000 \) -type f 2>/dev/null
   if command -v getcap >/dev/null 2>&1; then getcap -r / 2>/dev/null | awk '{print $1}'; fi
@@ -214,7 +224,7 @@ for b in $(priv_bins | sort -u); do
 done
 bad=0
 for b in $(priv_bins | sort -u); do
-  if runuser -u aiagent -- test -x "$b"; then echo "aiagent 仍可執行 $b"; bad=1; fi
+  if user_can_exec aiagent "$b"; then echo "aiagent 仍可執行 $b"; bad=1; fi
 done
 [ "$bad" = 0 ] || { echo "限制 setuid 程式失敗，停止"; exit 1; }
 

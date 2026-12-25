@@ -158,3 +158,4 @@ for l in sys.stdin: r=json.loads(l); print("    #%d article %d %s" % (r["n"], r[
 done
 pkill -f /tmp/vlocal_server.py
 echo "VERIFY SUMMARY mode=$MODE pass=$P fail=$F"
+[ "$F" = 0 ]
