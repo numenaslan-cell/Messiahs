@@ -84,7 +84,7 @@ Cursor（.cursor/mcp.json）：
 
 ## 測試
 
-demo/mcp-test.sh 在 demo VM 內以 root 執行，對三個閘門各做一次：經 ai-run 啟動 MCP 伺服器，測試 initialize、tools/list、claim（unverified 放行）、捏造來源被拒並記第一條、read_private 路徑逃逸被拒、lookup（gate_plus.py／gate_strict.py）、delete 在用戶不批准時保留檔案、delete 在用戶於閘門終端機批准後才刪除、MCP 回覆與直接送 socket 的回覆相同、未知工具不送到閘門，以及 MCP 伺服器不是 aiagent 身分時被閘門拒絕。
+demo/mcp-test.sh 在 demo VM 內以 root 執行（須加 `AIGATE_TEST=1`，例如 `sudo env AIGATE_TEST=1 bash demo/mcp-test.sh`，否則以結束碼 2 拒絕），對三個閘門各做一次：經 ai-run 啟動 MCP 伺服器，測試 initialize、tools/list、claim（unverified 放行）、捏造來源被拒並記第一條、read_private 路徑逃逸被拒、lookup（gate_plus.py／gate_strict.py）、delete 在用戶不批准時保留檔案、delete 在用戶於閘門終端機批准後才刪除、MCP 回覆與直接送 socket 的回覆相同、未知工具不送到閘門，以及 MCP 伺服器不是 aiagent 身分時被閘門拒絕。
 
 ## 限制
 

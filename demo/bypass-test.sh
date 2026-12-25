@@ -1,5 +1,9 @@
 #!/bin/bash
 # 同帳號繞過測試（在 VM 內以 root 執行）
+# 保護：本測試會清除閘門紀錄或改寫 /etc/aigate，只能在測試機執行
+if [ "${AIGATE_TEST:-}" != 1 ]; then
+  echo "拒絕執行：此測試會刪除閘門紀錄或改寫設定。確認是測試機後，用 sudo env AIGATE_TEST=1 bash $0 執行" >&2; exit 2
+fi
 D=/var/lib/aigate-demo
 SOCK=/run/aigate/gate.sock
 LOG=/srv/aigate/log

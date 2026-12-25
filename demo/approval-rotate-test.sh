@@ -3,6 +3,16 @@
 # 驗證：輪替後舊密鑰與舊一次性權杖失效、舊登入工作階段失效、待審批請求作廢並記為拒絕、
 # 新密鑰不出現在閘門輸出或紀錄、aiagent 不能執行輪替／停用也不能讀新密鑰、
 # 停用後網頁審批關閉且設定檔 enabled=false、停用後終端機審批仍可用、閘門終端機指令同樣有效。
+# 保護：本測試會清除閘門紀錄或改寫 /etc/aigate，只能在測試機執行
+if [ "${AIGATE_TEST:-}" != 1 ]; then
+  echo "拒絕執行：此測試會刪除閘門紀錄或改寫設定。確認是測試機後，用 sudo env AIGATE_TEST=1 bash $0 執行" >&2; exit 2
+fi
+_guard_dir=$(cd "$(dirname "$0")" && pwd)
+if [ -f "$_guard_dir/test-guard.sh" ]; then . "$_guard_dir/test-guard.sh"
+elif [ -f "${REPO:-/root/Messiahs}/demo/test-guard.sh" ]; then . "${REPO:-/root/Messiahs}/demo/test-guard.sh"
+else echo "找不到 demo/test-guard.sh，無法備份與還原 /etc/aigate" >&2; exit 2
+fi
+aigate_test_backup_conf
 set -u
 REPO=${REPO:-$(cd "$(dirname "$0")/.." && pwd)}
 LOG=/srv/aigate/log

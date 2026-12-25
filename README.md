@@ -33,6 +33,8 @@
 - `demo/verify-checksums.sh`：核對 CONSTITUTION.md 附錄表格的 SHA-256（不需 root；亦可 `./install.sh verify-checksums`）
 - `.github/workflows/ci.yml`：GitHub Actions CI
 - `demo/proxy-verify-test.sh`：代理感知來源查證與私有／迴路／連結本地／重新導向封鎖測試
+
+會清除閘門紀錄、改寫 `/etc/aigate` 或解除安裝的測試（install、mcp、verify、bypass、adapter、approval-web、approval-rotate、remote-approval、approval-bind）只有在加上 `AIGATE_TEST=1` 時才會執行，例如 `sudo env AIGATE_TEST=1 bash demo/mcp-test.sh`；沒有這個變數時以結束碼 2 拒絕。會改寫 `/etc/aigate` 的測試會先把 `config.json` 與 `approval.secret` 備份到只有 root 能進入的目錄，結束時（包括失敗）還原。
 - [demo/](demo/README.md)：在 qemu 虛擬機裡示範閘門與系統稽核（demo-setup.sh 從零建立，demo-start.sh／demo-run.sh／demo-stop.sh 啟動、示範、關機）
 
 2026-12-25 全面更新 `gate/` 內所有檔案並新增 `adapters.py` 與 `approval_web.py`，`CONSTITUTION.md` 附錄與 SHA-256 檢查碼已同步更新。可用 `sha256sum gate/*` 核對。依第十一條，代碼與條文不一致時，以條文為準。

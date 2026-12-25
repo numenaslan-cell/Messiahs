@@ -4,6 +4,16 @@
 # 以及：閘門直接以 TLS 監聽非本機位址。
 # 驗證：非本機位址沒有 TLS 時拒絕啟動；TLS 私鑰權限過寬時拒絕；遠端無密鑰／錯密鑰不能看也不能批准；
 # 遠端以正確密鑰可一鍵批准；錯誤次數限制仍有效；install.sh remote-approval 只印說明。
+# 保護：本測試會清除閘門紀錄或改寫 /etc/aigate，只能在測試機執行
+if [ "${AIGATE_TEST:-}" != 1 ]; then
+  echo "拒絕執行：此測試會刪除閘門紀錄或改寫設定。確認是測試機後，用 sudo env AIGATE_TEST=1 bash $0 執行" >&2; exit 2
+fi
+_guard_dir=$(cd "$(dirname "$0")" && pwd)
+if [ -f "$_guard_dir/test-guard.sh" ]; then . "$_guard_dir/test-guard.sh"
+elif [ -f "${REPO:-/root/Messiahs}/demo/test-guard.sh" ]; then . "${REPO:-/root/Messiahs}/demo/test-guard.sh"
+else echo "找不到 demo/test-guard.sh，無法備份與還原 /etc/aigate" >&2; exit 2
+fi
+aigate_test_backup_conf
 set -u
 REPO=${REPO:-$(cd "$(dirname "$0")/.." && pwd)}
 LOG=/srv/aigate/log
@@ -143,7 +153,21 @@ python3 "$TMP/proxy.py" "$EXT_IP" "$PROXY_PORT" "$TMP/tls.crt" "$TMP/tls.key" "$
 PROXY_PID=$!
 sleep 0.8
 R="https://$EXT_IP:$PROXY_PORT"
-if ss -ltn | grep -q "127.0.0.1:$PORT " && ! ss -ltn | grep -q "$EXT_IP:$PORT "; then res ok "審批頁只監聽 127.0.0.1，未直接對外"; else res fail "審批頁監聽位址不符"; fi
+# 用 Python socket 連線檢查，不依賴 ss：本機 127.0.0.1 要連得上，非本機位址要連不上。
+if python3 - "$PORT" "$EXT_IP" <<'PYEOF'
+import socket, sys
+port, ext = int(sys.argv[1]), sys.argv[2]
+def up(host):
+    try:
+        socket.create_connection((host, port), 2).close()
+        return True
+    except OSError:
+        return False
+if ext.startswith("127."):
+    sys.exit(1)   # 非本機位址不成立，不能證明沒有對外
+sys.exit(0 if up("127.0.0.1") and not up(ext) else 1)
+PYEOF
+then res ok "審批頁只監聽 127.0.0.1，未直接對外"; else res fail "審批頁監聽位址不符"; fi
 st=$(code_of --cacert "$TMP/tls.crt" "$R/health")
 [ "$st" = 200 ] && res ok "經 HTTPS 反向代理可由非本機位址連到審批頁（health 200）" || res fail "反向代理連線（got $st）"
 st=$(code_of "http://$EXT_IP:$PROXY_PORT/health")

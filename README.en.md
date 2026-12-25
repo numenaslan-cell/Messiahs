@@ -33,6 +33,8 @@ The constitution text itself is in Chinese ([CONSTITUTION.md](CONSTITUTION.md)).
 - `demo/verify-checksums.sh`: checks the SHA-256 values in the CONSTITUTION.md appendix table (no root needed; also `./install.sh verify-checksums`)
 - `.github/workflows/ci.yml`: GitHub Actions CI
 - `demo/proxy-verify-test.sh`: proxy-aware source verification and private/loopback/link-local/redirect blocking test
+
+Tests that wipe gate logs, rewrite `/etc/aigate`, or uninstall (install, mcp, verify, bypass, adapter, approval-web, approval-rotate, remote-approval, approval-bind) run only when `AIGATE_TEST=1` is set, for example `sudo env AIGATE_TEST=1 bash demo/mcp-test.sh`; without it they refuse with exit code 2. Tests that rewrite `/etc/aigate` first back up `config.json` and `approval.secret` to a root-only directory and restore them on exit, including on failure.
 - [demo/](demo/README.md): demonstrates the gate and system auditing in a qemu virtual machine (demo-setup.sh builds it from scratch; demo-start.sh / demo-run.sh / demo-stop.sh start, run and shut it down)
 - [mcp/](mcp/README.md): MCP server (stdio, Python standard library only) that lets AI tools such as Claude Desktop and Cursor send actions to the gate through its Unix socket
 

@@ -2,6 +2,10 @@
 # 外部轉接器與花費上限端對端測試（在 VM 內以 root 執行）
 # 驗證：預設停用、root 專屬設定檔權限檢查、Webhook 限 HTTPS 與主機白名單、
 # 核准後執行與稽核紀錄、來源查證仍生效、spend 明確金額/幣別/單次上限/每日上限（超限即拒不自動放行）。
+# 保護：本測試會清除閘門紀錄或改寫 /etc/aigate，只能在測試機執行
+if [ "${AIGATE_TEST:-}" != 1 ]; then
+  echo "拒絕執行：此測試會刪除閘門紀錄或改寫設定。確認是測試機後，用 sudo env AIGATE_TEST=1 bash $0 執行" >&2; exit 2
+fi
 set -u
 LOG=/srv/aigate/log
 PROT=/srv/aigate/protected

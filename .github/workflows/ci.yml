@@ -33,22 +33,23 @@ jobs:
         run: sudo ./install.sh install --mcp-user "$USER" --yes
 
       - name: 外部轉接器與花費上限測試
-        run: sudo bash demo/adapter-test.sh
+        run: sudo env AIGATE_TEST=1 bash demo/adapter-test.sh
 
       - name: MCP 伺服器端對端測試
-        run: sudo bash demo/mcp-test.sh
+        run: sudo env AIGATE_TEST=1 bash demo/mcp-test.sh
 
       - name: 來源查證測試（MODE=local）
-        run: sudo env MODE=local bash demo/verify-test.sh
+        run: sudo env AIGATE_TEST=1 MODE=local bash demo/verify-test.sh
 
       - name: 網頁審批、密鑰輪替與遠端審批測試
         run: |
-          sudo bash demo/approval-web-test.sh
-          sudo bash demo/approval-rotate-test.sh
-          sudo bash demo/remote-approval-test.sh
+          sudo env AIGATE_TEST=1 bash demo/approval-web-test.sh
+          sudo env AIGATE_TEST=1 bash demo/approval-rotate-test.sh
+          sudo env AIGATE_TEST=1 bash demo/remote-approval-test.sh
+          sudo env AIGATE_TEST=1 bash demo/approval-bind-test.sh
 
       - name: 同帳號繞過測試
-        run: sudo bash demo/bypass-test.sh
+        run: sudo env AIGATE_TEST=1 bash demo/bypass-test.sh
 
       # 未在 CI 執行：
       # - demo/install-test.sh：結尾會 uninstall，auditd 規則已鎖定（-e 2），重跑需要重開機，放在 demo VM 內執行。

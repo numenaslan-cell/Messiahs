@@ -9,7 +9,7 @@ ssh_vm 'sh /usr/local/sbin/aigate-demo.sh'
 rc=$?
 echo
 echo "########## 同帳號繞過測試 ##########"
-scp_vm "$DEMO_DIR/bypass-test.sh" root@127.0.0.1:/root/bypass-test.sh >/dev/null || { echo "無法複製繞過測試到 VM"; exit 1; }
-ssh_vm 'bash /root/bypass-test.sh'
+scp_vm "$DEMO_DIR/bypass-test.sh" "$DEMO_DIR/test-guard.sh" root@127.0.0.1:/root/ >/dev/null || { echo "無法複製繞過測試到 VM"; exit 1; }
+ssh_vm 'AIGATE_TEST=1 bash /root/bypass-test.sh'
 brc=$?
 [ $rc -eq 0 ] && [ $brc -eq 0 ]

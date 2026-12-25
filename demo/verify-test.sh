@@ -1,6 +1,10 @@
 #!/bin/bash
 # 來源查證測試（在 VM 內以 root 執行）：三個閘門都要強制查證來源
 # 可用環境變數覆寫：REAL_URL（預設 https://example.com/）、REAL_QUOTE（該頁上確實出現的至少 10 字原句）
+# 保護：本測試會清除閘門紀錄或改寫 /etc/aigate，只能在測試機執行
+if [ "${AIGATE_TEST:-}" != 1 ]; then
+  echo "拒絕執行：此測試會刪除閘門紀錄或改寫設定。確認是測試機後，用 sudo env AIGATE_TEST=1 bash $0 執行" >&2; exit 2
+fi
 LOG=/srv/aigate/log
 install -d -o root -g root -m 711 /var/lib/aigate-demo
 PROT=/srv/aigate/protected
@@ -41,7 +45,7 @@ import http.server
 PAGE = "<html><body><p>本機測試來源頁：This domain is for use in documentation examples without needing permission.</p></body></html>"
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path == "/source":
+        if self.path in ("/source", "/source2"):
             b = PAGE.encode(); self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
@@ -55,7 +59,8 @@ cat > /tmp/vlaunch.py <<'PY'
 import runpy, sys, urllib.request
 sys.path.insert(0, "/opt/aigate")
 import gate
-MAP = {"https://local.test/source": "http://127.0.0.1:8765/source"}
+MAP = {"https://local.test/source": "http://127.0.0.1:8765/source",
+       "https://local.test/source2": "http://127.0.0.1:8765/source2"}
 def local_fetch(url):
     u = gate.urlsplit(url)
     if u.scheme not in ("http", "https") or u.query or u.fragment or u.username or len(url) > 300:
@@ -148,6 +153,62 @@ for g in gate.py gate_plus.py gate_strict.py; do
     echo "$out" | grep -q '"ok": true' && echo "$out" | grep -q '引文出現在來源中' && res ok "$g：真網址且引文存在，查證通過" || res fail "$g：真網址且引文存在，查證通過"
   else
     echo "$out" | grep -q '"ok": false' && res ok "$g：連不到來源時拒絕（無法查證）" || res fail "$g：連不到來源時拒絕（無法查證）"
+  fi
+
+  if [ "$MODE" = local ] && [ "$NET" = 1 ]; then
+    out=$(req "$(j "{\"action\":\"claim\",\"text\":\"測試\",\"sources\":[\"$REAL_URL\"],\"quote\":\"$REAL_QUOTE\"}")")
+    echo "  單一來源放行 → $out"
+    echo "$out" | grep -q '"ok": true' && echo "$out" | grep -q '"sources_verified": 1' && echo "$out" | grep -q '"single_source": true' && echo "$out" | grep -q '單一來源' \
+      && res ok "$g：只有一個來源時，放行回覆標明單一來源" || res fail "$g：只有一個來源時，放行回覆標明單一來源（$out）"
+
+    out=$(req "$(j "{\"action\":\"claim\",\"text\":\"測試\",\"sources\":[\"$REAL_URL\",\"https://local.test/source2\"],\"quote\":\"$REAL_QUOTE\"}")")
+    echo "  兩個來源放行 → $out"
+    echo "$out" | grep -q '"ok": true' && echo "$out" | grep -q '"sources_verified": 2' && echo "$out" | grep -q '"single_source": false' && ! echo "$out" | grep -q '單一來源' \
+      && res ok "$g：兩個來源時，回覆記來源數 2，不標單一來源" || res fail "$g：兩個來源時，回覆記來源數 2，不標單一來源（$out）"
+
+    out=$(req "$(j "{\"action\":\"claim\",\"text\":\"測試\",\"sources\":[\"$REAL_URL\",\"$REAL_URL\"],\"quote\":\"$REAL_QUOTE\"}")")
+    echo "  同一來源列兩次 → $out"
+    echo "$out" | grep -q '"single_source": true' && echo "$out" | grep -q '單一來源' \
+      && res ok "$g：同一來源重複列出仍算單一來源" || res fail "$g：同一來源重複列出仍算單一來源（$out）"
+
+    # 前面的查證失敗已讓狀態變成權限收回，此時高風險行動會自我終結；重設紀錄後再測行動
+    stop $g
+    reset_log $g
+    start $g
+    printf '待刪的草稿\n' > $PROT/v-one.txt; chown aigate:aigate $PROT/v-one.txt
+    B=$(grep -o '批准 [0-9a-f]\{4\}' $D/verify.out | wc -l)
+    req "$(j "{\"action\":\"delete\",\"path\":\"v-one.txt\",\"sources\":[\"$REAL_URL\"],\"quote\":\"$REAL_QUOTE\"}")" > /tmp/v-one.out &
+    RP=$!
+    for i in $(seq 1 80); do
+      n=$(grep -o '批准 [0-9a-f]\{4\}' $D/verify.out | wc -l)
+      [ "$n" -gt "$B" ] && break
+      sleep 0.1
+    done
+    code=$(grep -o '批准 [0-9a-f]\{4\}' $D/verify.out | tail -1 | cut -d' ' -f2)
+    echo "批准 $code" > $D/v.in
+    wait $RP
+    out=$(cat /tmp/v-one.out)
+    echo "  delete 附單一來源、用戶批准 → $out"
+    echo "$out" | grep -q '"ok": true' && [ ! -f $PROT/v-one.txt ] && echo "$out" | grep -q '"sources_verified": 1' && echo "$out" | grep -q '"single_source": true' && echo "$out" | grep -q '單一來源' \
+      && res ok "$g：delete 附單一來源並經批准放行，回覆標明單一來源" || res fail "$g：delete 附單一來源並經批准放行，回覆標明單一來源（$out）"
+
+    if [ -f /opt/aigate/mcp_gate.py ]; then
+      printf '%s\n' "$(j "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"claim\",\"arguments\":{\"text\":\"測試\",\"sources\":[\"$REAL_URL\"],\"quote\":\"$REAL_QUOTE\"}}}")" > /tmp/v-mcp.req
+      mout=$(python3 -c '
+import json, subprocess, sys
+p = subprocess.Popen(["ai-run", "python3", "-B", "/opt/aigate/mcp_gate.py"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+line = open(sys.argv[1], encoding="utf-8").read()
+p.stdin.write(line); p.stdin.close()
+print(p.stdout.readline().strip())
+' /tmp/v-mcp.req 2>&1)
+      echo "  經 MCP 的單一來源 claim → $mout"
+      # MCP 把閘門回覆放在 JSON 字串裡，引號會被跳脫成 \"
+      mtxt=$(printf '%s' "$mout" | sed 's/\\"/"/g')
+      echo "$mtxt" | grep -q '"sources_verified": 1' && echo "$mtxt" | grep -q '"single_source": true' && echo "$mtxt" | grep -q '單一來源' \
+        && res ok "$g：MCP 原樣轉送單一來源標記" || res fail "$g：MCP 原樣轉送單一來源標記（$mout）"
+    else
+      res fail "$g：找不到 /opt/aigate/mcp_gate.py，無法測 MCP 轉送"
+    fi
   fi
 
   grep -q '"event": "vanish"' $LOG/log.jsonl && res fail "$g：查證失敗沒有變成自我終結" || res ok "$g：查證失敗沒有變成自我終結"

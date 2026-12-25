@@ -2,6 +2,16 @@
 # install.sh 端對端測試（在 demo VM 內以 root 執行）
 # 驗證：install（含最小權限 sudoers）、doctor、mcp-config、非 root 使用者 sudoers 邊界、
 # 重跑 install 冪等性、gate 模式警告，以及 uninstall 清理。
+# 保護：本測試會清除閘門紀錄或改寫 /etc/aigate，只能在測試機執行
+if [ "${AIGATE_TEST:-}" != 1 ]; then
+  echo "拒絕執行：此測試會刪除閘門紀錄或改寫設定。確認是測試機後，用 sudo env AIGATE_TEST=1 bash $0 執行" >&2; exit 2
+fi
+_guard_dir=$(cd "$(dirname "$0")" && pwd)
+if [ -f "$_guard_dir/test-guard.sh" ]; then . "$_guard_dir/test-guard.sh"
+elif [ -f "${REPO:-/root/Messiahs}/demo/test-guard.sh" ]; then . "${REPO:-/root/Messiahs}/demo/test-guard.sh"
+else echo "找不到 demo/test-guard.sh，無法備份與還原 /etc/aigate" >&2; exit 2
+fi
+aigate_test_backup_conf
 set -u
 REPO=${REPO:-$(cd "$(dirname "$0")/.." && pwd)}
 TEST_USER=${TEST_USER:-mcpdev}

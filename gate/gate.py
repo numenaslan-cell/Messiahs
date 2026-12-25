@@ -493,12 +493,16 @@ class Gate:
         return p
 
     def handle(self, req):
+        self._verified_sources = None
         try:
-            return self.dispatch(req)
+            out = self.dispatch(req)
         except RuntimeError:
             raise
         except Exception as e:   # 出錯也要留紀錄
             return self.deny(f"請求錯誤（{type(e).__name__}）")
+        if isinstance(out, dict) and out.get("ok") is True and isinstance(req, dict):
+            out.update(self.source_marks(req))
+        return out
 
     def cited(self, req):
         # 有附來源（sources 不是空的）就要查證
@@ -530,7 +534,19 @@ class Gate:
             return self.violate(1, "來源打不開或不合規，無法查證")
         if not all(quote in p for p in pages):
             return self.violate(1, "來源裡找不到引文")
+        # 第十條查證分級：放行只表示引文存在。記下這次通過查證的來源數，供回覆標明是否只有單一來源。
+        self._verified_sources = list(dict.fromkeys(src))
         return None
+
+    def source_marks(self, req):
+        """查證通過且請求附了來源時，回傳來源數標記；只有一個來源（去重後）時標明「單一來源」。"""
+        marks = getattr(self, "_verified_sources", None)
+        if not marks or not self.cited(req):
+            return {}
+        out = {"sources_verified": len(marks), "single_source": len(marks) == 1}
+        if len(marks) == 1:
+            out["source_note"] = "單一來源"
+        return out
 
     def request_approval(self, action, summary, fingerprint):
         """等待用戶透過終端機或網頁審批高風險行動，支援逾時預設拒絕並記錄審批者與管道。
