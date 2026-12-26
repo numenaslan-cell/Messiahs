@@ -4,4 +4,4 @@ CONSTITUTION.md 的文字以「創用 CC 姓名標示─非商業性 4.0 國際�
 
 授權條款：https://creativecommons.org/licenses/by-nc/4.0/
 
-© 2026 陳嗣傑 Messiah Chen
+© 2026 陳嗣傑 Messiah D
