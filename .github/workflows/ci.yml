@@ -58,7 +58,6 @@ jobs:
       # - demo/egress-test.sh：會改動主機防火牆與 D-Bus 政策，放在 demo VM 內執行。
       # - demo/install-test.sh：結尾會 uninstall，auditd 規則已鎖定（-e 2），重跑需要重開機，放在 demo VM 內執行。
       # - gate_test_root.py：不在本 repo 內（測試輔助檔），放在 demo VM 內執行。
-      # - Docker 映像：另以 docker build 驗證，不在此工作流程內。
 
   semgrep:
     runs-on: ubuntu-latest
@@ -69,3 +68,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Semgrep（不需帳號）
         run: semgrep scan --config p/python --config p/security-audit --config r/bash --severity ERROR --metrics=off
+
+  docker-trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: 建置 Docker 映像並以自動模式跑導覽試用
+        run: sh -n try.sh && ./try.sh --ci --en

@@ -3,7 +3,7 @@
 # 無法約束容器外的 AI 工具；主機層級 OS 強制隔離請使用原生 Linux 的 sudo ./install.sh install。
 # 僅供試用：不對外發布連接埠，也不設定自動重啟。
 #
-# 試用方式：
+# 一鍵導覽試用請改用 ./try.sh。以下是手動試用方式：
 #   1. 在終端機啟動閘門（互動視窗，批准高風險行動都在這裡輸入）：
 #      docker compose run --rm --name messiahs-gate aigate
 #   2. 另開終端機以 aiagent 身分測試 MCP 伺服器：

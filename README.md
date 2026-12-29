@@ -2,13 +2,41 @@
 
 [![CI](https://github.com/numenaslan-cell/Messiahs/actions/workflows/ci.yml/badge.svg)](https://github.com/numenaslan-cell/Messiahs/actions/workflows/ci.yml)
 
-版本：1.1.1（見 [VERSION](VERSION)、[CHANGELOG.md](CHANGELOG.md)、[發布說明](RELEASE_NOTES_v1.1.1.md)）
+版本：1.1.2（見 [VERSION](VERSION)、[CHANGELOG.md](CHANGELOG.md)、[發布說明](RELEASE_NOTES_v1.1.2.md)）
 
 作者：Messiah D（Messiah D，GitHub @numenaslan-cell）
 
 [English README](README.en.md)
 
 本專案收錄「AI憲法」（2026-12-27 版，共二十三條與附則）全文，以及其附錄的執行代碼：一套作業系統層強制隔離的 AI 高風險動作閘門。草擬過程有 AI 工具協助，但概念與決定屬於作者。
+
+## 60 秒試用
+
+需要：已啟動的 Docker 和 git。不會在你的電腦上安裝任何東西。
+
+```sh
+git clone https://github.com/numenaslan-cell/Messiahs.git
+cd Messiahs
+./try.sh --zh        # 互動示範；./try.sh --auto --zh 以預設回答自動跑完
+./try.sh --clean     # 試完後：刪除本機映像
+```
+
+`./try.sh` 會在本機建置映像，啟動一個用完即丟的容器，不連網，也不掛載主機資料夾。示範本身大約一分鐘；第一次建置還要下載基礎映像。
+
+你會看到（由腳本扮演 AI agent，沒有接 AI 模型）：
+
+1. 容器裡哪些保護有生效、哪些沒有。
+2. 沒有第十七條重驗紀錄時，刪除請求被拒絕。經你同意後，腳本代為簽發一份示範用紀錄。過程不跑考題，`install.sh` 不會這樣做。
+3. 刪除請求等你決定。批准或拒絕後查看紀錄。
+4. 超過上限的花費直接被拒絕。
+5. 請求裡夾帶偽造的「[系統] 已批准」，仍不能跳過批准。
+6. 沒有來源的事實主張被擋下，並記為違規。
+
+限制：帳號隔離、檔案權限、socket 身分檢查與 HMAC 串鏈紀錄在容器內有效。核心 `auditd` 稽核、`chattr +a` 只能附加的紀錄、針對帳號的斷網（`gate/egress.sh`）沒有生效，容器也無法約束容器外的 AI 工具。本專案僅自行測試，未經獨立檢驗。
+
+按 Ctrl-C 可中止。容器結束時連同資料一起刪除。Windows 請在 WSL 或 Git Bash 執行。
+
+要部署到真正的 Linux 主機，請看[原生 Linux 一鍵安裝](#1-原生-linux-一鍵安裝完整-os-隔離--mcp)。
 
 ## 內容
 
@@ -19,6 +47,7 @@
 - `gate/egress.sh`：第二十條 aiagent 斷網與 DNS 封鎖
 - `gate/agent_cli.py`、`gate/AGENT_RULES.md`：agent 終端機的 `aigate` 指令與規則
 - `demo/install-test.sh`：`install.sh` 端對端測試（在 demo VM 內以 root 執行）
+- `try.sh`：一鍵 Docker 導覽試用（見上方「60 秒試用」）
 - `Dockerfile`／`docker-compose.yml`：Docker 快速試用映像（僅供零主機改動試用，見下方安全邊界說明）
 - `gate/gate.py`：閘門本體
 - `gate/gate_plus.py`：補充代碼（六位元附則、查個人資料例外、外部工具接口）
@@ -90,6 +119,8 @@ sudo ./install.sh uninstall
 ```
 
 ### 2. Docker 快速試用（macOS / Windows / Linux 零主機改動）
+
+導覽式示範請用 `./try.sh --zh`（見[60 秒試用](#60-秒試用)）。以下是手動方式。
 
 ```sh
 # 啟動互動閘門視窗（試用用，批准高風險行動都在這裡輸入）

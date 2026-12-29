@@ -2,6 +2,20 @@
 
 本檔依 git 提交紀錄整理，只列出提交中記載的事實。版本號見 [VERSION](VERSION)。
 
+## [1.1.2] - 2026-12-30
+
+### 新增
+- `try.sh`：一個指令在本機建置 Docker 映像並執行導覽試用（`docker/trial.py`、`docker/trial_client.py`）。支援中英文與自動模式 `--auto`／`--ci`，`--clean` 刪除映像。
+- 試用開頭當場檢查並列出容器內有生效與未生效的保護。
+- 試用可在容器內簽發示範用的第十七條重驗紀錄（不跑考題）；`install.sh` 不會這樣做。
+- README.en.md 新增「60-second quickstart」，README.md 新增「60 秒試用」。
+- CI 新增 `docker-trial` 工作，建置映像並以自動模式跑試用。
+
+### 變更
+- Dockerfile 收錄試用檔案與 `gate/agent_cli.py`，並移除映像內的 setuid/setgid 位元。原本的手動 Docker 試用方式保留。
+- `mcp/mcp_gate.py` 版本字串改為 1.1.2。閘門行為不變。
+- 憲法條文未改；附錄 SHA-256 與全文同步更新；修憲與編輯紀錄新增 2026-12-30 一條。
+
 ## [1.1.1] - 2026-12-30
 
 ### 修正

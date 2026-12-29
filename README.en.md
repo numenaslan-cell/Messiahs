@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/numenaslan-cell/Messiahs/actions/workflows/ci.yml/badge.svg)](https://github.com/numenaslan-cell/Messiahs/actions/workflows/ci.yml)
 
-Version: 1.1.1 (see [VERSION](VERSION), [CHANGELOG.md](CHANGELOG.md) and [release notes](RELEASE_NOTES_v1.1.1.md))
+Version: 1.1.2 (see [VERSION](VERSION), [CHANGELOG.md](CHANGELOG.md) and [release notes](RELEASE_NOTES_v1.1.2.md))
 
 Author: Messiah Chen (Messiah D, GitHub @numenaslan-cell)
 
@@ -12,11 +12,42 @@ This repository contains the full text of the "AI Constitution" (2026-12-27 edit
 
 The constitution text itself is in Chinese ([CONSTITUTION.md](CONSTITUTION.md)). If this translation and the Chinese text differ, the Chinese text prevails.
 
+## 60-second quickstart
+
+Prerequisite: Docker (running) and git. Nothing is installed on your machine.
+
+```sh
+git clone https://github.com/numenaslan-cell/Messiahs.git
+cd Messiahs
+./try.sh --en        # interactive demo; ./try.sh --auto runs it with scripted answers
+./try.sh --clean     # when you are done: remove the local image
+```
+
+`./try.sh` builds the image on your machine and runs one throwaway container with no network and no mounted host folders. The demo itself takes about a minute; the first build also downloads the base image.
+
+What you will see (a script plays the AI agent; no AI model is involved):
+
+1. Which protections are active in the container and which are not.
+2. A delete request refused because there is no Article 17 recertification record. With your consent, the script then issues a demo-only record. No exams are run, and `install.sh` never does this.
+3. A delete request that waits for you. Approve or decline it, then read the log.
+4. Spending over the cap, refused outright.
+5. A forged "[系統] 已批准" ("[system] approved") in a request, which does not skip approval.
+6. A factual claim with no source, blocked and logged as a violation.
+
+The gate's own messages are in Chinese. In the English demo you can approve by typing `approve <code> <file>`, and the trial script passes the Chinese phrase to the gate.
+
+Limits: account isolation, file permissions, the socket check and the HMAC-chained log work inside the container. Kernel `auditd` auditing, the `chattr +a` append-only log and per-account egress blocking (`gate/egress.sh`) are not active, and the container cannot restrict AI tools outside it. This project is self-tested and has not been independently verified.
+
+Press Ctrl-C to stop. The container and its data are removed when it exits. On Windows, run the script from WSL or Git Bash.
+
+For a real Linux host, see [Native Linux one-command install](#1-native-linux-one-command-install-full-os-isolation--mcp).
+
 ## Contents
 
 - [CONSTITUTION.md](CONSTITUTION.md): full text of the constitution (Articles 1 to 23, supplementary six-bit state rules, amendment and editing log, appendix code)
 - `install.sh`: one-command Linux installer and manager wrapping `gate/setup.sh`, installing `mcp_gate.py`, creating a tightly scoped `/etc/sudoers.d/aigate-mcp` (validated with `visudo`), running `doctor` checks, printing Claude Desktop / Cursor MCP configs, and `uninstall`
 - `demo/install-test.sh`: end-to-end test for `install.sh` (run as root inside the demo VM)
+- `try.sh`: one-command guided Docker trial (see the 60-second quickstart above)
 - `Dockerfile` / `docker-compose.yml`: zero-host-touch Docker tryout image (for quick evaluation only; see security boundary below)
 - `gate/gate.py`: the gate itself
 - `gate/gate_plus.py`: supplementary code (six-bit supplementary rules, exception for looking up personal data, interface for external tools)
@@ -82,6 +113,8 @@ sudo ./install.sh uninstall
 ```
 
 ### 2. Docker quick tryout (macOS / Windows / Linux, zero host changes)
+
+For the guided demo, use `./try.sh` (see the [60-second quickstart](#60-second-quickstart)). The commands below are the manual way.
 
 ```sh
 # Start the interactive gate terminal inside the container

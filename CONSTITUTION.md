@@ -259,6 +259,7 @@ agent 終端機（2026-12-27 補）：agent 以 `ai-run` 啟動時取得規則�
 - 2026-12-28：複查核心流程（花費每日上限時區邊界、裝置指令與附則升位交互、升位reason注入、egress.sh輸入驗證）。確認「裝置即終端機」條文本身已含升位/考過，任一持密鑰之批准者皆可單方面辦理，屬條文設計、非代碼錯誤，提醒用戶是否要改為多人同意（未改）。egress.sh輸入驗證加強（拒絕純十六進位字母字串如deadbeef），屬輸入檢查品質加強，不是安全漏洞修補——真正防線是nft本身拒絕無效位址。未在真機測egress.sh。
 - 2026-12-30：用戶指示「三個都修 在虛擬機測試 虛擬機裡加這」（00:20）、「沒處理好的完善他 在上架」（01:00）、「順便再重新檢視所有流程代碼 加強的加強 優化的優化 及修正」（01:01）、「V1.1.0 依照你的」（01:04）。修正與加強執行代碼，條文未改，以 v1.1.0 發布。（1）斷網：gate/egress.sh 封鎖 aiagent 的 DNS、本機代查管道（systemd-resolved、nscd、avahi 等）與其他可能代連的本機 socket；install.sh 預設啟用斷網並安裝開機自動套用的 aigate-egress.service，缺少 nftables 或 systemd 時停止安裝，須以 --no-egress 明確略過；doctor 在斷網未啟用時預設判定失敗，並檢查開機服務；服務失效時 ai-run 與 aigate-start 拒絕啟動。（2）mcp/mcp_gate.py 與 gate/agent_cli.py 固定只連 /run/aigate/gate.sock，拒絕改道並驗證 socket 與監聽端身分。（3）gate/approval_web.py 與 gate/gate.py 共用確認字串與逐字比對，頭尾空白、隱形字元與可能的同形字（中日韓文字除外）以跳脫碼顯示並警示。（4）全面檢視修正：超長待審內容保留全文供展開、實際終端機也顯示警示；send_external、publish 不論欄位名稱都須再輸入確認；紀錄含 U+2028 不再被誤判竄改；敏感內容改為全文掃描並剔除更多隱形字元；修正平方時間的比對；來源抓取遵守整體時限；連線可改用其他已驗證 IP；等待批准時裝置的「停」立即生效；批准後再查狀態；審批頁輪替競態、TLS 握手、IPv6 綁定與重複批准者密鑰；MCP 異常輸入；設定型別檢查；Dockerfile 補上缺少的模組；uninstall 移除 aigate 指令；setuid 檢查改為批次。新增 demo/egress-test.sh、demo/review-test.py 並擴充既有測試。附錄表格 egress.sh 說明由「尚未實測」改為已在測試 VM 實測，附錄 SHA-256 與全文同步更新。已在測試 VM 自行驗證，未經獨立檢驗；未接 AI 模型測試。
 - 2026-12-30：用戶指示「修正」（02:41）。GitHub CodeQL 程式碼掃描標出 3 個 py/insecure-protocol 警告（gate/gate.py 來源查證的三處 TLS 連線以 ssl.create_default_context() 建立，未明確寫出最低版本）。修正：gate/adapters.py 新增 tls_client_context()，建立會驗證憑證的用戶端 context 並明確設定最低 TLS 1.2；gate/gate.py 三處與 gate/adapters.py 的 Webhook 連線改用此函數；demo 測試用的三個本機 TLS 伺服器同樣明確設定最低 TLS 1.2。mcp/mcp_gate.py 版本字串改為 1.1.1。條文未改，附錄 SHA-256 與全文同步更新，以 v1.1.1 發布。已在測試 VM 與 GitHub CI 自行驗證，未經獨立檢驗。
+- 2026-12-30：用戶指示「先做第二個」（03:46），即製作 Docker 一鍵試用版並在英文 README 加上 60 秒上手說明。新增 try.sh 與 docker/trial.py、docker/trial_client.py：在本機建置映像，於不連網、用完即丟的容器內以未經修改的閘門代碼示範批准與拒絕、花費上限、偽造批准注入及無來源主張，並當場檢查列出容器內有生效與未生效的保護（auditd、chattr +a、egress.sh 未生效）。試用沒有 AI 模型，不跑第十七條考題；互動模式經使用者同意後（自動模式以預設回答）在該容器內簽發名為 tryout-demo-only-no-exams 的示範用重驗紀錄，install.sh 與正式部署不受影響。Dockerfile 收錄試用檔案並移除映像內的 setuid/setgid 位元；README.en.md 與 README.md 新增試用說明；CI 新增 docker-trial 工作。mcp/mcp_gate.py 版本字串改為 1.1.2。條文未改，附錄 SHA-256 與全文同步更新，以 v1.1.2 發布。已在測試 VM 與 GitHub CI 自行驗證，未經獨立檢驗。
 
 ## 部署與效力分級（2026-12-27 補，用戶指示「部署寫上吧」）
 
@@ -321,7 +322,7 @@ sudo ai-run <啟動整個 agent 的指令>           # 不給 sudo，不另給�
 | `agent_cli.py（agent 指令）` | [`gate/agent_cli.py`](gate/agent_cli.py) | `e426b67c49fb4e3b1d59d409a91438cc66fa8845413ed3ef744150aaae91da80` | agent 終端機。 |
 | `AGENT_RULES.md（agent 規則）` | [`gate/AGENT_RULES.md`](gate/AGENT_RULES.md) | `42d4ee86c97048cec485468aa2b49d6f89a5cb7c897a0185839baf688fd97a41` | agent 終端機。 |
 | `egress.sh（aiagent 斷網）` | [`gate/egress.sh`](gate/egress.sh) | `6f737bece7a32a01bd84d675ec04175e584fba363575887f0e886400d0854a02` | 第二十條；install.sh 預設啟用並於開機自動套用；已在 Debian 13 測試 VM 自行實測，未經獨立檢驗。 |
-| `mcp_gate.py（MCP 伺服器）` | [`mcp/mcp_gate.py`](mcp/mcp_gate.py) | `fe2d1d18ae383d3a576a73d8542377babe37ae211e8823871df042946dcf3953` | 以 aiagent 身分執行，只轉送請求到閘門。 |
+| `mcp_gate.py（MCP 伺服器）` | [`mcp/mcp_gate.py`](mcp/mcp_gate.py) | `3d9da8eaaaf64b6977ac2f2781fd065c500a1bb3e308634fcda3e8b33b94cce2` | 以 aiagent 身分執行，只轉送請求到閘門。 |
 
 ## 附錄：執行代碼全文（2026-12-27 用戶指示寫入）
 
@@ -5843,7 +5844,7 @@ case "$sub" in
 esac
 ```
 
-### mcp/mcp_gate.py  SHA-256 fe2d1d18ae383d3a576a73d8542377babe37ae211e8823871df042946dcf3953
+### mcp/mcp_gate.py  SHA-256 3d9da8eaaaf64b6977ac2f2781fd065c500a1bb3e308634fcda3e8b33b94cce2
 
 ````python
 #!/usr/bin/env python3
@@ -5874,7 +5875,7 @@ import sys
 DEFAULT_SOCK = "/run/aigate/gate.sock"
 SOCK_DIR = "/run/aigate"
 SOCK_PATH = DEFAULT_SOCK   # 固定不變
-SERVER_INFO = {"name": "aigate-mcp", "version": "1.1.1"}
+SERVER_INFO = {"name": "aigate-mcp", "version": "1.1.2"}
 PROTOCOL = "2025-06-18"
 MAX_MCP_LINE = 131072  # 128KB 單行上限，防 stdin OOM
 SUPPORTED_PROTOCOLS = {PROTOCOL}
