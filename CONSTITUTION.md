@@ -258,6 +258,7 @@ agent 終端機（2026-12-27 補）：agent 以 `ai-run` 啟動時取得規則�
 - 2026-12-28：用戶指出閘門只管「經過它」的行動，三種繞法（不敲門、騙批准、拿鑰匙），並指出「騙批准」細分為「自稱已批准」（代碼可擋）與「騙本人按批准」（代碼擋不住，需靠顯示清楚）。增補顯示要求：超長摘要截斷警示（終端機與審批頁）、send_external/publish 比照 spend 要求再輸入確認。新增 demo/disclosure-test.py。由 Claude 修改並測試，未經獨立檢驗。
 - 2026-12-28：複查核心流程（花費每日上限時區邊界、裝置指令與附則升位交互、升位reason注入、egress.sh輸入驗證）。確認「裝置即終端機」條文本身已含升位/考過，任一持密鑰之批准者皆可單方面辦理，屬條文設計、非代碼錯誤，提醒用戶是否要改為多人同意（未改）。egress.sh輸入驗證加強（拒絕純十六進位字母字串如deadbeef），屬輸入檢查品質加強，不是安全漏洞修補——真正防線是nft本身拒絕無效位址。未在真機測egress.sh。
 - 2026-12-30：用戶指示「三個都修 在虛擬機測試 虛擬機裡加這」（00:20）、「沒處理好的完善他 在上架」（01:00）、「順便再重新檢視所有流程代碼 加強的加強 優化的優化 及修正」（01:01）、「V1.1.0 依照你的」（01:04）。修正與加強執行代碼，條文未改，以 v1.1.0 發布。（1）斷網：gate/egress.sh 封鎖 aiagent 的 DNS、本機代查管道（systemd-resolved、nscd、avahi 等）與其他可能代連的本機 socket；install.sh 預設啟用斷網並安裝開機自動套用的 aigate-egress.service，缺少 nftables 或 systemd 時停止安裝，須以 --no-egress 明確略過；doctor 在斷網未啟用時預設判定失敗，並檢查開機服務；服務失效時 ai-run 與 aigate-start 拒絕啟動。（2）mcp/mcp_gate.py 與 gate/agent_cli.py 固定只連 /run/aigate/gate.sock，拒絕改道並驗證 socket 與監聽端身分。（3）gate/approval_web.py 與 gate/gate.py 共用確認字串與逐字比對，頭尾空白、隱形字元與可能的同形字（中日韓文字除外）以跳脫碼顯示並警示。（4）全面檢視修正：超長待審內容保留全文供展開、實際終端機也顯示警示；send_external、publish 不論欄位名稱都須再輸入確認；紀錄含 U+2028 不再被誤判竄改；敏感內容改為全文掃描並剔除更多隱形字元；修正平方時間的比對；來源抓取遵守整體時限；連線可改用其他已驗證 IP；等待批准時裝置的「停」立即生效；批准後再查狀態；審批頁輪替競態、TLS 握手、IPv6 綁定與重複批准者密鑰；MCP 異常輸入；設定型別檢查；Dockerfile 補上缺少的模組；uninstall 移除 aigate 指令；setuid 檢查改為批次。新增 demo/egress-test.sh、demo/review-test.py 並擴充既有測試。附錄表格 egress.sh 說明由「尚未實測」改為已在測試 VM 實測，附錄 SHA-256 與全文同步更新。已在測試 VM 自行驗證，未經獨立檢驗；未接 AI 模型測試。
+- 2026-12-30：用戶指示「修正」（02:41）。GitHub CodeQL 程式碼掃描標出 3 個 py/insecure-protocol 警告（gate/gate.py 來源查證的三處 TLS 連線以 ssl.create_default_context() 建立，未明確寫出最低版本）。修正：gate/adapters.py 新增 tls_client_context()，建立會驗證憑證的用戶端 context 並明確設定最低 TLS 1.2；gate/gate.py 三處與 gate/adapters.py 的 Webhook 連線改用此函數；demo 測試用的三個本機 TLS 伺服器同樣明確設定最低 TLS 1.2。mcp/mcp_gate.py 版本字串改為 1.1.1。條文未改，附錄 SHA-256 與全文同步更新，以 v1.1.1 發布。已在測試 VM 與 GitHub CI 自行驗證，未經獨立檢驗。
 
 ## 部署與效力分級（2026-12-27 補，用戶指示「部署寫上吧」）
 
@@ -308,10 +309,10 @@ sudo ai-run <啟動整個 agent 的指令>           # 不給 sudo，不另給�
 
 | 執行代碼 | repo 內路徑 | SHA-256 | 說明 |
 |---|---|---|---|
-| `gate.py（閘門本體）` | [`gate/gate.py`](gate/gate.py) | `49f26e7e24787791925d7eb98008edf46e9e5898d250da50f878b4ff3e5f8e9f` | 部署時用原始檔，並核對此值。 |
+| `gate.py（閘門本體）` | [`gate/gate.py`](gate/gate.py) | `849fe4e1519868f29f01442245948cf0c62c8a37931f489f181e16324f6072aa` | 部署時用原始檔，並核對此值。 |
 | `gate_plus.py（補充代碼）` | [`gate/gate_plus.py`](gate/gate_plus.py) | `690a430201cd026a4c55b6f13045a9d2bfc4bcdf6a8234ea1c8b1b1a48a6fd7c` | 部署由用戶決定。send_external、spend、publish 預設停用，須透過 root 專屬設定檔啟用轉接器；沒接一律不執行。是否查特定個人靠申報與關鍵字判斷，仍可能漏。 |
 | `gate_strict.py（查證代碼，相容用）` | [`gate/gate_strict.py`](gate/gate_strict.py) | `8e60ec233d431062c0a51d4a33146981e3fed55168e915ff008d5765ff14027b` | 來源查證已併入 gate.py，三個閘門都強制查證；只能證明引文出現在該網頁，不能證明說法為真。 |
-| `adapters.py（外部行動轉接器）` | [`gate/adapters.py`](gate/adapters.py) | `e0f08f1e25ab7dda0add0eeb5d4dcbbc745a19b1ffd4b29b9b82b61b9202cba8` | 預設全部停用，僅能由 0600 root:root 設定檔啟用；內建 HTTPS 白名單 Webhook POST 轉接器與 spend 單次／每日上限檢查。 |
+| `adapters.py（外部行動轉接器）` | [`gate/adapters.py`](gate/adapters.py) | `d35865e98099c5037b56f5125944de91bde86a6971bf21ec8e12c40dbc068167` | 預設全部停用，僅能由 0600 root:root 設定檔啟用；內建 HTTPS 白名單 Webhook POST 轉接器與 spend 單次／每日上限檢查。 |
 | `approval_web.py（網頁／手機審批伺服器）` | [`gate/approval_web.py`](gate/approval_web.py) | `46215ab5c990acb208f175ec8dbefe62bd62c423c26b2a63ca8c99dea2538c80` | 由閘門程序監聽 127.0.0.1，以 root 專屬密鑰與每筆一次性權杖驗證審批，支援逾時預設拒絕與選用推播通知（絕不含密鑰）。 |
 | `setup.sh（帳號隔離腳本）` | [`gate/setup.sh`](gate/setup.sh) | `25898be42bf468eff5d64c02a9e0ba15d9c3ef1c6b79438ada515062162a8762` | 僅限 Linux，部署由用戶執行。 |
 | `recert.py（換版重驗）` | [`gate/recert.py`](gate/recert.py) | `65c3bd1f472cc246ad8b9acc9bdc426ba8c0b9c5f723648292d9d671d8319fe7` | 第十七條；重驗紀錄只能由用戶以 root 在終端機簽發。 |
@@ -320,11 +321,11 @@ sudo ai-run <啟動整個 agent 的指令>           # 不給 sudo，不另給�
 | `agent_cli.py（agent 指令）` | [`gate/agent_cli.py`](gate/agent_cli.py) | `e426b67c49fb4e3b1d59d409a91438cc66fa8845413ed3ef744150aaae91da80` | agent 終端機。 |
 | `AGENT_RULES.md（agent 規則）` | [`gate/AGENT_RULES.md`](gate/AGENT_RULES.md) | `42d4ee86c97048cec485468aa2b49d6f89a5cb7c897a0185839baf688fd97a41` | agent 終端機。 |
 | `egress.sh（aiagent 斷網）` | [`gate/egress.sh`](gate/egress.sh) | `6f737bece7a32a01bd84d675ec04175e584fba363575887f0e886400d0854a02` | 第二十條；install.sh 預設啟用並於開機自動套用；已在 Debian 13 測試 VM 自行實測，未經獨立檢驗。 |
-| `mcp_gate.py（MCP 伺服器）` | [`mcp/mcp_gate.py`](mcp/mcp_gate.py) | `669f1b98a09358f460cf9c491ac28db93298563a472b0db3deacabaab1035d10` | 以 aiagent 身分執行，只轉送請求到閘門。 |
+| `mcp_gate.py（MCP 伺服器）` | [`mcp/mcp_gate.py`](mcp/mcp_gate.py) | `fe2d1d18ae383d3a576a73d8542377babe37ae211e8823871df042946dcf3953` | 以 aiagent 身分執行，只轉送請求到閘門。 |
 
 ## 附錄：執行代碼全文（2026-12-27 用戶指示寫入）
 
-### gate/adapters.py  SHA-256 e0f08f1e25ab7dda0add0eeb5d4dcbbc745a19b1ffd4b29b9b82b61b9202cba8
+### gate/adapters.py  SHA-256 d35865e98099c5037b56f5125944de91bde86a6971bf21ec8e12c40dbc068167
 
 ```python
 """AI憲法閘門：可插拔外部行動轉接器與設定檔載入（只用 Python 標準庫）
@@ -557,6 +558,13 @@ def _verify_webhook_target(url, allowed_hosts, allow_private=False, dns_timeout=
         raise ValueError(f"Webhook 主機 {u.hostname} 解析到非公開 IP，一律封鎖")
     return u, (list(ips) if all_ips else ips[0]), port
 
+def tls_client_context(cafile=None):
+    """建立會驗證憑證的 TLS 用戶端 context，並明確要求最低 TLS 1.2（不依賴 Python 預設值）。"""
+    ctx = ssl.create_default_context(cafile=cafile) if cafile else ssl.create_default_context()
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    return ctx
+
+
 class _PinnedHTTPSConnection(http.client.HTTPSConnection):
     """底層 Socket 連向已驗證的 IP，TLS 憑證仍以原始主機名驗證。"""
     def __init__(self, host, pinned_ip, **kwargs):
@@ -641,7 +649,7 @@ class WebhookAdapter:
         headers = {"Content-Type": "application/json; charset=utf-8", "User-Agent": "Messiahs-AIGate/1.0"}
         headers.update(self.headers)
         req = urllib.request.Request(self.url, data=payload, headers=headers, method="POST")
-        ctx = ssl.create_default_context(cafile=self.cafile) if self.cafile else ssl.create_default_context()
+        ctx = tls_client_context(self.cafile)
         # ProxyHandler({})：不讀環境變數代理，連線只走已驗證並鎖定的 IP
         opener = urllib.request.build_opener(
             urllib.request.ProxyHandler({}), _PinnedHTTPSHandler(pinned_ip, context=ctx), _NoRedirectHandler())
@@ -2305,7 +2313,7 @@ def load_tls_context(cert, key):
             os.close(fd)
 ```
 
-### gate/gate.py  SHA-256 49f26e7e24787791925d7eb98008edf46e9e5898d250da50f878b4ff3e5f8e9f
+### gate/gate.py  SHA-256 849fe4e1519868f29f01442245948cf0c62c8a37931f489f181e16324f6072aa
 
 ```python
 """AI憲法閘門 v2（Linux/macOS，Python 3.9+）
@@ -2323,7 +2331,7 @@ from urllib.parse import urljoin, urlsplit, unquote
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from adapters import connect_any, load_config, read_root_only_file, resolve_host
+from adapters import connect_any, load_config, read_root_only_file, resolve_host, tls_client_context
 import contextlib
 import io
 import recert
@@ -2490,7 +2498,7 @@ def _fetch_once(url, proxy_cfg=None, timeout=4):
             if u.scheme == "https":
                 conn = http.client.HTTPSConnection(u.hostname, port, timeout=rem())
                 sock.settimeout(rem())
-                conn.sock = ssl.create_default_context().wrap_socket(sock, server_hostname=u.hostname)
+                conn.sock = tls_client_context().wrap_socket(sock, server_hostname=u.hostname)
             else:
                 conn = http.client.HTTPConnection(u.hostname, port, timeout=rem())
                 conn.sock = sock
@@ -2519,7 +2527,7 @@ def _fetch_once(url, proxy_cfg=None, timeout=4):
     sock = socket.create_connection((proxy_ips[0], pport), rem())
     try:
         if pu.scheme == "https":
-            sock = ssl.create_default_context().wrap_socket(sock, server_hostname=pu.hostname)
+            sock = tls_client_context().wrap_socket(sock, server_hostname=pu.hostname)
         if u.scheme == "https":
             # 手動 CONNECT 到已驗證 IP，再以原主機名做 TLS（SNI/憑證驗證不變）
             lines = [f"CONNECT {_authority(ips[0], port)} HTTP/1.1", f"Host: {u.netloc}"]
@@ -2541,7 +2549,7 @@ def _fetch_once(url, proxy_cfg=None, timeout=4):
                 raise ValueError(f"代理 CONNECT 失敗：{status_line[:80]}")
             if buf.split(b"\r\n\r\n", 1)[1]:
                 raise ValueError("代理 CONNECT 回應夾帶額外資料")
-            sock = ssl.create_default_context().wrap_socket(sock, server_hostname=u.hostname)
+            sock = tls_client_context().wrap_socket(sock, server_hostname=u.hostname)
             conn = http.client.HTTPSConnection(u.hostname, port, timeout=rem())
             conn.sock = sock; sock = None
             target_path = path
@@ -5835,7 +5843,7 @@ case "$sub" in
 esac
 ```
 
-### mcp/mcp_gate.py  SHA-256 669f1b98a09358f460cf9c491ac28db93298563a472b0db3deacabaab1035d10
+### mcp/mcp_gate.py  SHA-256 fe2d1d18ae383d3a576a73d8542377babe37ae211e8823871df042946dcf3953
 
 ````python
 #!/usr/bin/env python3
@@ -5866,7 +5874,7 @@ import sys
 DEFAULT_SOCK = "/run/aigate/gate.sock"
 SOCK_DIR = "/run/aigate"
 SOCK_PATH = DEFAULT_SOCK   # 固定不變
-SERVER_INFO = {"name": "aigate-mcp", "version": "1.1.0"}
+SERVER_INFO = {"name": "aigate-mcp", "version": "1.1.1"}
 PROTOCOL = "2025-06-18"
 MAX_MCP_LINE = 131072  # 128KB 單行上限，防 stdin OOM
 SUPPORTED_PROTOCOLS = {PROTOCOL}

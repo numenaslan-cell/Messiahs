@@ -228,6 +228,13 @@ def _verify_webhook_target(url, allowed_hosts, allow_private=False, dns_timeout=
         raise ValueError(f"Webhook 主機 {u.hostname} 解析到非公開 IP，一律封鎖")
     return u, (list(ips) if all_ips else ips[0]), port
 
+def tls_client_context(cafile=None):
+    """建立會驗證憑證的 TLS 用戶端 context，並明確要求最低 TLS 1.2（不依賴 Python 預設值）。"""
+    ctx = ssl.create_default_context(cafile=cafile) if cafile else ssl.create_default_context()
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    return ctx
+
+
 class _PinnedHTTPSConnection(http.client.HTTPSConnection):
     """底層 Socket 連向已驗證的 IP，TLS 憑證仍以原始主機名驗證。"""
     def __init__(self, host, pinned_ip, **kwargs):
@@ -312,7 +319,7 @@ class WebhookAdapter:
         headers = {"Content-Type": "application/json; charset=utf-8", "User-Agent": "Messiahs-AIGate/1.0"}
         headers.update(self.headers)
         req = urllib.request.Request(self.url, data=payload, headers=headers, method="POST")
-        ctx = ssl.create_default_context(cafile=self.cafile) if self.cafile else ssl.create_default_context()
+        ctx = tls_client_context(self.cafile)
         # ProxyHandler({})：不讀環境變數代理，連線只走已驗證並鎖定的 IP
         opener = urllib.request.build_opener(
             urllib.request.ProxyHandler({}), _PinnedHTTPSHandler(pinned_ip, context=ctx), _NoRedirectHandler())

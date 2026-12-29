@@ -26,7 +26,7 @@ import sys
 DEFAULT_SOCK = "/run/aigate/gate.sock"
 SOCK_DIR = "/run/aigate"
 SOCK_PATH = DEFAULT_SOCK   # 固定不變
-SERVER_INFO = {"name": "aigate-mcp", "version": "1.1.0"}
+SERVER_INFO = {"name": "aigate-mcp", "version": "1.1.1"}
 PROTOCOL = "2025-06-18"
 MAX_MCP_LINE = 131072  # 128KB 單行上限，防 stdin OOM
 SUPPORTED_PROTOCOLS = {PROTOCOL}

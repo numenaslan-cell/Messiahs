@@ -124,4 +124,13 @@ check("agent_cli 拒絕 NaN 金額", r.returncode == 2)
 # Docker 映像須包含閘門匯入的模組
 df = (REPO / "Dockerfile").read_text(encoding="utf-8")
 check("Dockerfile 收錄閘門需要的模組", all(f"gate/{x}.py" in df for x in ("gate", "gate_plus", "gate_strict", "adapters", "approval_web", "recert", "appendix6")))
+# v1.1.1：TLS 用戶端明確要求最低 TLS 1.2（CodeQL py/insecure-protocol）
+import ssl
+_ctx = adapters.tls_client_context()
+check("TLS 用戶端 context 最低版本為 TLS 1.2", _ctx.minimum_version == ssl.TLSVersion.TLSv1_2)
+check("TLS 用戶端 context 仍驗證憑證與主機名", _ctx.verify_mode == ssl.CERT_REQUIRED and _ctx.check_hostname)
+check("gate.py 來源查證三處都用 tls_client_context", (REPO / "gate" / "gate.py").read_text(encoding="utf-8").count("tls_client_context().wrap_socket") == 3)
+_srcs = [(REPO / "gate" / f).read_text(encoding="utf-8") for f in ("gate.py", "adapters.py")]
+check("gate.py 與 adapters.py 的連線不再直接用 create_default_context", "create_default_context" not in _srcs[0] and _srcs[1].count("ssl.create_default_context(") == 2 and "ctx = tls_client_context(self.cafile)" in _srcs[1])
+check("approval_web.py 伺服器端最低 TLS 1.2", "ctx.minimum_version = ssl.TLSVersion.TLSv1_2" in (REPO / "gate" / "approval_web.py").read_text(encoding="utf-8"))
 print(f"REVIEW SUMMARY pass={ok} fail={bad}", file=sys.__stdout__); sys.exit(1 if bad else 0)

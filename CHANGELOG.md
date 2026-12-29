@@ -2,6 +2,17 @@
 
 本檔依 git 提交紀錄整理，只列出提交中記載的事實。版本號見 [VERSION](VERSION)。
 
+## [1.1.1] - 2026-12-30
+
+### 修正
+- GitHub CodeQL 標出 3 個 py/insecure-protocol 警告：`gate/gate.py` 來源查證的三處 TLS 連線未明確寫出最低版本。新增 `gate/adapters.py` 的 `tls_client_context()`，明確設定最低 TLS 1.2，`gate/gate.py` 三處與 `gate/adapters.py` 的 Webhook 連線改用它。憑證驗證與其他行為不變。
+- demo 測試用的三個本機 TLS 伺服器（adapter-test、approval-bind-test、remote-approval-test）同樣明確設定最低 TLS 1.2。
+
+### 變更
+- `demo/review-test.py` 新增 5 項 TLS 最低版本檢查。
+- `mcp/mcp_gate.py` 版本字串改為 1.1.1。
+- 憲法條文未改；附錄 SHA-256 與全文同步更新；修憲與編輯紀錄新增 2026-12-30 一條。
+
 ## [1.1.0] - 2026-12-30
 
 ### 憲法（2026-12-27 版，2026-12-28 補顯示要求）

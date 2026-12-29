@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/numenaslan-cell/Messiahs/actions/workflows/ci.yml/badge.svg)](https://github.com/numenaslan-cell/Messiahs/actions/workflows/ci.yml)
 
-版本：1.1.0（見 [VERSION](VERSION)、[CHANGELOG.md](CHANGELOG.md)、[發布說明](RELEASE_NOTES_v1.1.0.md)）
+版本：1.1.1（見 [VERSION](VERSION)、[CHANGELOG.md](CHANGELOG.md)、[發布說明](RELEASE_NOTES_v1.1.1.md)）
 
 作者：Messiah D（Messiah D，GitHub @numenaslan-cell）
 

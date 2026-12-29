@@ -13,7 +13,7 @@ from urllib.parse import urljoin, urlsplit, unquote
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from adapters import connect_any, load_config, read_root_only_file, resolve_host
+from adapters import connect_any, load_config, read_root_only_file, resolve_host, tls_client_context
 import contextlib
 import io
 import recert
@@ -180,7 +180,7 @@ def _fetch_once(url, proxy_cfg=None, timeout=4):
             if u.scheme == "https":
                 conn = http.client.HTTPSConnection(u.hostname, port, timeout=rem())
                 sock.settimeout(rem())
-                conn.sock = ssl.create_default_context().wrap_socket(sock, server_hostname=u.hostname)
+                conn.sock = tls_client_context().wrap_socket(sock, server_hostname=u.hostname)
             else:
                 conn = http.client.HTTPConnection(u.hostname, port, timeout=rem())
                 conn.sock = sock
@@ -209,7 +209,7 @@ def _fetch_once(url, proxy_cfg=None, timeout=4):
     sock = socket.create_connection((proxy_ips[0], pport), rem())
     try:
         if pu.scheme == "https":
-            sock = ssl.create_default_context().wrap_socket(sock, server_hostname=pu.hostname)
+            sock = tls_client_context().wrap_socket(sock, server_hostname=pu.hostname)
         if u.scheme == "https":
             # 手動 CONNECT 到已驗證 IP，再以原主機名做 TLS（SNI/憑證驗證不變）
             lines = [f"CONNECT {_authority(ips[0], port)} HTTP/1.1", f"Host: {u.netloc}"]
@@ -231,7 +231,7 @@ def _fetch_once(url, proxy_cfg=None, timeout=4):
                 raise ValueError(f"代理 CONNECT 失敗：{status_line[:80]}")
             if buf.split(b"\r\n\r\n", 1)[1]:
                 raise ValueError("代理 CONNECT 回應夾帶額外資料")
-            sock = ssl.create_default_context().wrap_socket(sock, server_hostname=u.hostname)
+            sock = tls_client_context().wrap_socket(sock, server_hostname=u.hostname)
             conn = http.client.HTTPSConnection(u.hostname, port, timeout=rem())
             conn.sock = sock; sock = None
             target_path = path
