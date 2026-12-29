@@ -48,7 +48,7 @@ open(sys.argv[3], "w").write(d.decode())
 }
 ai_wait() { wait $AI_PID 2>/dev/null; printf '    [aiagent 收到] %s\n' "$(cat $AI_OUT 2>/dev/null)"; }
 ai() { ai_bg "$1"; ai_wait; }
-code() { grep -o '批准 [0-9a-f]\{4\}' $OUT | tail -1; }
+code() { grep -o '批准 [0-9a-f]\{4\}[^」]*' $OUT | tail -1; }
 
 # ---------- 準備 ----------
 hr "準備：重啟閘門、重建示範檔案"

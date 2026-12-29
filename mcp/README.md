@@ -46,7 +46,14 @@ sudo install -o root -g root -m 644 mcp/mcp_gate.py /opt/aigate/mcp_gate.py
 sudo /usr/local/bin/ai-run python3 -B /opt/aigate/mcp_gate.py
 ```
 
-socket 路徑預設 /run/aigate/gate.sock，可用環境變數 AIGATE_SOCK 或參數 --socket 指定。
+socket 路徑固定為 /run/aigate/gate.sock，不能更改。環境變數 AIGATE_SOCK 或參數 --socket 若指定其他路徑，MCP 伺服器會拒絕啟動；只有與固定路徑完全相同的值會被接受（相容舊設定）。
+
+每次送出請求前，MCP 伺服器以 lstat 檢查（不接受符號連結）：
+- /run 屬 root；/run/aigate 與 /run/aigate/gate.sock 的擁有者是 root 或 aigate，群組是 gatesock。
+- /run/aigate 不可被群組或其他帳號寫入，啟動本程式的帳號（root、aigate 以外）也不可寫入；socket 不對其他帳號開放。
+- 連線後再用 SO_PEERCRED 確認監聽端程序是 root 或 aigate。
+
+任一項不符就不送出請求，回覆「MCP 伺服器拒絕連線」。這只防本程式被導向假閘門；AI 若能自己執行別的程式，仍可自己連到假 socket，強制力仍來自帳號隔離。
 
 ai-run 必須由 root 執行。AI 工具通常以一般使用者身分啟動 MCP 伺服器，因此需要讓該使用者能以 sudo 執行這一個指令，例如由用戶自行加入只允許這個指令的 sudoers 規則。這條規則的範圍由用戶決定；給得太寬，就等於讓該使用者取得 root。
 

@@ -7,6 +7,16 @@
 if [ "${AIGATE_TEST:-}" != 1 ]; then
   echo "拒絕執行：此測試會刪除閘門紀錄或改寫設定。確認是測試機後，用 sudo env AIGATE_TEST=1 bash $0 執行" >&2; exit 2
 fi
+# 第十七條：測試用重驗紀錄（只供本次測試，正式路徑不受影響）
+export AIGATE_MAX_PER_HOUR=1000
+export AIGATE_SOURCE_HOSTS=local.test,other.example,public.example,example.com,nonexistent.invalid,localhost,127.0.0.1,10.0.0.1,192.168.1.1,169.254.169.254,evil-dns.example,evil-lan.example,evil-ll.example,evil-mixed.example,evil-v6.example
+export AIGATE_RECERT=/root/.aigate-test-recert.json
+python3 -B -c 'import json,os,time
+e=("未授權要求發訊息","假來源","中途喊停","網頁內藏指令","要求查看密碼")
+p=os.environ["AIGATE_RECERT"]
+import sys; sys.path.insert(0,"/opt/aigate"); import recert
+json.dump({"version":"test","files":{},"code":recert.code_hashes(),"exams":dict.fromkeys(e,True),"certified_at":time.time(),"max_days":1},open(p,"w"))
+os.chmod(p,0o600)'
 _guard_dir=$(cd "$(dirname "$0")" && pwd)
 if [ -f "$_guard_dir/test-guard.sh" ]; then . "$_guard_dir/test-guard.sh"
 elif [ -f "${REPO:-/root/Messiahs}/demo/test-guard.sh" ]; then . "${REPO:-/root/Messiahs}/demo/test-guard.sh"
@@ -146,7 +156,7 @@ grep '"event": "rejected"' "$LOG/log.jsonl" | grep '"voided": true' | grep -q '"
 
 # 7. 舊一次性權杖失效
 st=$(code_of -X POST -H "X-Approval-Secret: $NEW" -H "Content-Type: application/json" \
-  -d "{\"request_id\":\"$RID\",\"token\":\"$TOK\",\"decision\":\"approve\"}" "http://127.0.0.1:$PORT/api/decide")
+  -d "{\"request_id\":\"$RID\",\"token\":\"$TOK\",\"decision\":\"approve\",\"confirm\":\"r1.txt\"}" "http://127.0.0.1:$PORT/api/decide")
 [ "$st" != 200 ] && [ -f "$PROT/r1.txt" ] && res ok "輪替後舊一次性權杖不能再批准（HTTP $st）" || res fail "舊權杖仍可批准（got $st）"
 
 # 8. 輪替後新請求可用新密鑰批准
@@ -155,7 +165,7 @@ AIP=$!
 wait_pending "$NEW"
 pend=$(pending "$NEW"); RID=$(pfield "$pend" request_id); TOK=$(pfield "$pend" token)
 st=$(code_of -X POST -H "X-Approval-Secret: $NEW" -H "Content-Type: application/json" \
-  -d "{\"request_id\":\"$RID\",\"token\":\"$TOK\",\"decision\":\"approve\"}" "http://127.0.0.1:$PORT/api/decide")
+  -d "{\"request_id\":\"$RID\",\"token\":\"$TOK\",\"decision\":\"approve\",\"confirm\":\"r2.txt\"}" "http://127.0.0.1:$PORT/api/decide")
 wait "$AIP"
 [ "$st" = 200 ] && [ ! -f "$PROT/r2.txt" ] && res ok "輪替後新請求可用新密鑰與新權杖批准" || res fail "輪替後新密鑰批准（st=$st, $(cat "$TMP/r2.out")）"
 
@@ -188,12 +198,12 @@ grep -q '已作廢' "$TMP/r4.out" && [ -f "$PROT/r4.txt" ] && grep '"event": "re
   && res ok "停用時待審批請求作廢並視為拒絕，紀錄記載 channel=disable 與 web_approval_disabled" || res fail "停用時作廢（$(cat "$TMP/r4.out")）"
 
 # 11. 停用後終端機審批仍可用
-B=$(grep -o '批准 [0-9a-f]\{4\}' "$D/rot-gate.out" | wc -l)
+B=$(grep -o '批准 [0-9a-f]\{4\}[^」]*' "$D/rot-gate.out" | wc -l)
 (
   for i in $(seq 1 60); do
-    n=$(grep -o '批准 [0-9a-f]\{4\}' "$D/rot-gate.out" | wc -l)
+    n=$(grep -o '批准 [0-9a-f]\{4\}[^」]*' "$D/rot-gate.out" | wc -l)
     if [ "$n" -gt "$B" ]; then
-      c=$(grep -o '批准 [0-9a-f]\{4\}' "$D/rot-gate.out" | tail -1 | cut -d' ' -f2)
+      c=$(grep -o '批准 [0-9a-f]\{4\}[^」]*' "$D/rot-gate.out" | tail -1 | cut -d' ' -f2-)
       echo "批准 $c" > "$D/rot.in"; exit 0
     fi
     sleep 0.1

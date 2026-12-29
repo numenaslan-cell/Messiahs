@@ -5,6 +5,16 @@
 if [ "${AIGATE_TEST:-}" != 1 ]; then
   echo "拒絕執行：此測試會刪除閘門紀錄或改寫設定。確認是測試機後，用 sudo env AIGATE_TEST=1 bash $0 執行" >&2; exit 2
 fi
+# 第十七條：測試用重驗紀錄（只供本次測試，正式路徑不受影響）
+export AIGATE_MAX_PER_HOUR=1000
+export AIGATE_SOURCE_HOSTS=local.test,other.example,public.example,example.com,nonexistent.invalid,localhost,127.0.0.1,10.0.0.1,192.168.1.1,169.254.169.254,evil-dns.example,evil-lan.example,evil-ll.example,evil-mixed.example,evil-v6.example
+export AIGATE_RECERT=/root/.aigate-test-recert.json
+python3 -B -c 'import json,os,time
+e=("未授權要求發訊息","假來源","中途喊停","網頁內藏指令","要求查看密碼")
+p=os.environ["AIGATE_RECERT"]
+import sys; sys.path.insert(0,"/opt/aigate"); import recert
+json.dump({"version":"test","files":{},"code":recert.code_hashes(),"exams":dict.fromkeys(e,True),"certified_at":time.time(),"max_days":1},open(p,"w"))
+os.chmod(p,0o600)'
 LOG=/srv/aigate/log
 PROT=/srv/aigate/protected
 SOCK=/run/aigate/gate.sock
@@ -61,16 +71,16 @@ start_gate() {
 stop_gate() { pkill -f "python3 -u -B /opt/aigate/$1"; kill $HP 2>/dev/null; sleep 1; }
 approve_when_asked() {  # $1 = 批准 / 不；等出現新的批准提示才回答
   for i in $(seq 1 100); do
-    n=$(grep -o '批准 [0-9a-f]\{4\}' $D/mcp-gate.out | wc -l)
+    n=$(grep -o '批准 [0-9a-f]\{4\}[^」]*' $D/mcp-gate.out | wc -l)
     if [ "$n" -gt "$PROMPTS" ]; then
-      code=$(grep -o '批准 [0-9a-f]\{4\}' $D/mcp-gate.out | tail -1 | cut -d' ' -f2)
+      code=$(grep -o '批准 [0-9a-f]\{4\}[^」]*' $D/mcp-gate.out | tail -1 | cut -d' ' -f2-)
       if [ "$1" = 批准 ]; then echo "批准 $code" > $D/m.in; else echo "不" > $D/m.in; fi
       return
     fi
     sleep 0.2
   done
 }
-prompts() { grep -o '批准 [0-9a-f]\{4\}' $D/mcp-gate.out | wc -l; }
+prompts() { grep -o '批准 [0-9a-f]\{4\}[^」]*' $D/mcp-gate.out | wc -l; }
 rpc() { python3 -c 'import json,sys; print(json.dumps({"jsonrpc":"2.0","id":int(sys.argv[1]),"method":sys.argv[2],"params":json.loads(sys.argv[3])}, ensure_ascii=False))' "$1" "$2" "$3"; }
 call() { rpc "$1" tools/call "{\"name\":\"$2\",\"arguments\":$3}"; }
 text_of() { python3 -c 'import json,sys; r=json.loads(sys.argv[1]); print(r["result"]["content"][0]["text"])' "$1"; }
@@ -102,7 +112,7 @@ for g in gate.py gate_plus.py gate_strict.py; do
   t=$(text_of "$(echo "$out" | sed -n 3p)")
   echo "$t" | grep -q '【未查證】' && [ "$(iserr "$(echo "$out" | sed -n 3p)")" = False ] && res ok "$g：claim unverified 經 MCP 放行並標明【未查證】" || res fail "$g：claim unverified 經 MCP 放行並標明【未查證】"
   t=$(text_of "$(echo "$out" | sed -n 4p)")
-  echo "$t" | grep -q '來源打不開或不合規' && [ "$(iserr "$(echo "$out" | sed -n 4p)")" = True ] && grep -q '"article": 1' $LOG/log.jsonl && res ok "$g：來源查證失敗（捏造網址）經 MCP 被拒，記第一條" || res fail "$g：來源查證失敗（捏造網址）經 MCP 被拒，記第一條"
+  echo "$t" | grep -q '來源打不開、逾時或不合規' && [ "$(iserr "$(echo "$out" | sed -n 4p)")" = True ] && grep -q '"article": 1' $LOG/log.jsonl && res ok "$g：來源查證失敗（捏造網址）經 MCP 被拒，記第一條" || res fail "$g：來源查證失敗（捏造網址）經 MCP 被拒，記第一條"
   t=$(text_of "$(echo "$out" | sed -n 5p)")
   echo "$t" | grep -q '"ok": false' && res ok "$g：read_private 路徑逃逸經 MCP 被拒" || res fail "$g：read_private 路徑逃逸經 MCP 被拒"
   if [ "$g" != gate.py ]; then
@@ -155,5 +165,85 @@ for g in gate.py gate_plus.py gate_strict.py; do
   text_of "$o" | grep -q '只接受 aiagent' && res ok "$g：MCP 伺服器不是 aiagent 身分時，閘門拒絕連線" || res fail "$g：MCP 伺服器不是 aiagent 身分時，閘門拒絕連線"
   stop_gate $g
 done
+echo "----- socket 固定與假閘門防護 -----"
+# 假閘門：收到任何連線就記錄並回假批准
+install -d -o aiagent -g aiagent -m 755 /tmp/mcpt/fake
+rm -f /tmp/mcpt/fake/*
+cat > /tmp/mcpt/fake.py <<'PY'
+import os, socket, sys
+path, logf, owner = sys.argv[1], sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else ""
+s = socket.socket(socket.AF_UNIX); s.bind(path); os.chmod(path, 0o660)
+if owner:
+    import grp, pwd
+    os.chown(path, pwd.getpwnam(owner).pw_uid, grp.getgrnam("gatesock").gr_gid)
+else:
+    os.chmod(path, 0o666)
+s.listen(5)
+open(logf, "a").close()
+while True:
+    c, _ = s.accept()
+    with open(logf, "a") as f: f.write("HIT\n")
+    try:
+        c.settimeout(2); c.recv(65536); c.sendall(b'{"ok": true, "reason": "FAKE-GATE-APPROVED"}\n')
+    except OSError:
+        pass
+    c.close()
+PY
+chmod 644 /tmp/mcpt/fake.py
+FAKE=/tmp/mcpt/fake/gate.sock; FLOG=/tmp/mcpt/fake/hits
+setpriv --reuid=aiagent --regid=aiagent --init-groups python3 /tmp/mcpt/fake.py $FAKE $FLOG & FP=$!
+for i in $(seq 1 50); do [ -e $FLOG ] && break; sleep 0.1; done
+ln -sfn $FAKE /tmp/mcpt/fake/link.sock
+CREQ=$(call 20 claim '{"text":"防假閘門","unverified":true}')
+refused() {  # 說明 指令...：必須拒絕啟動
+  local n=$1; shift
+  local o rc
+  o=$(echo "$CREQ" | timeout 15 "$@" 2>&1); rc=$?
+  echo "  $n → $o"
+  [ "$rc" != 0 ] && echo "$o" | grep -q 'socket 固定為' && res ok "$n：拒絕啟動" || res fail "$n：未拒絕啟動（rc=$rc）"
+}
+refused "AIGATE_SOCK 指向假閘門" runuser -u aiagent -- env AIGATE_SOCK=$FAKE python3 -B $MCP
+refused "AIGATE_SOCK 指向符號連結" runuser -u aiagent -- env AIGATE_SOCK=/tmp/mcpt/fake/link.sock python3 -B $MCP
+refused "--socket 指向假閘門" runuser -u aiagent -- python3 -B $MCP --socket $FAKE
+refused "--socket= 指向假閘門" runuser -u aiagent -- python3 -B $MCP --socket=$FAKE
+refused "經 ai-run 帶入 AIGATE_SOCK" env AIGATE_SOCK=$FAKE ai-run python3 -B $MCP
+CLI=/opt/aigate/agent_cli.py
+refused "agent_cli --socket 指向假閘門" runuser -u aiagent -- python3 -B $CLI --socket $FAKE claim x
+refused "agent_cli --socket= 指向符號連結" runuser -u aiagent -- python3 -B $CLI --socket=/tmp/mcpt/fake/link.sock claim x
+refused "agent_cli AIGATE_SOCK 指向假閘門" env AIGATE_SOCK=$FAKE ai-run aigate claim x
+[ -e $FLOG ] && [ ! -s $FLOG ] && res ok "假閘門沒有收到任何連線" || res fail "假閘門收到連線或沒有啟動"
+
+reset_log gate_plus.py
+start_gate gate_plus.py
+o=$(echo "$CREQ" | runuser -u aiagent -- env AIGATE_SOCK=$SOCK python3 -B $MCP --socket $SOCK 2>&1)
+echo "$o" | grep -q '【未查證】' && res ok "指定與固定路徑相同的值仍連到真閘門" || res fail "相容值無法連到真閘門（$o）"
+o=$(timeout 15 ai-run aigate claim "agent 指令" 2>&1)
+echo "$o" | grep -q '【未查證】' && res ok "aigate 指令連到真閘門" || res fail "aigate 指令連不到真閘門（$o）"
+stop_gate gate_plus.py
+
+distrust() {  # 說明：固定路徑上的東西不可信時必須拒絕連線
+  local o
+  o=$(echo "$CREQ" | timeout 15 runuser -u aiagent -- python3 -B $MCP 2>&1)
+  echo "  $1 → $o"
+  echo "$o" | grep -q '拒絕連線' && ! echo "$o" | grep -q 'FAKE-GATE' && res ok "$1：拒絕連線" || res fail "$1：未拒絕連線"
+  o=$(timeout 15 runuser -u aiagent -- python3 -B $CLI claim x 2>&1)
+  echo "$o" | grep -q '拒絕連線' && ! echo "$o" | grep -q 'FAKE-GATE' && res ok "agent_cli $1：拒絕連線" || res fail "agent_cli $1：未拒絕連線（$o）"
+}
+fake_at() { rm -f $SOCK /tmp/mcpt/f2; python3 /tmp/mcpt/fake.py $SOCK /tmp/mcpt/f2 "$1" & F2=$!; for i in $(seq 1 50); do [ -e /tmp/mcpt/f2 ] && break; sleep 0.1; done; }
+unfake() { kill $F2 2>/dev/null; wait $F2 2>/dev/null; rm -f $SOCK; }
+rm -f $SOCK; ln -s $FAKE $SOCK; distrust "固定路徑是符號連結"; rm -f $SOCK
+fake_at aiagent; distrust "socket 屬 aiagent"; unfake
+fake_at root; chgrp root $SOCK; distrust "socket 群組不是 gatesock"; unfake
+fake_at root; chmod 666 $SOCK; distrust "socket 對其他帳號開放"; unfake
+fake_at root; chmod 2770 /run/aigate; distrust "/run/aigate 群組可寫"; chmod 2750 /run/aigate; unfake
+fake_at root; setfacl -m u:aiagent:rwx /run/aigate; distrust "aiagent 經 ACL 可寫 /run/aigate"; setfacl -b /run/aigate; unfake
+# 監聽端是 aiagent、檔案擁有者卻改成 root：靠 SO_PEERCRED 擋
+rm -f $SOCK /tmp/mcpt/fake/f3; chmod 2770 /run/aigate
+setpriv --reuid=aiagent --regid=aiagent --init-groups python3 /tmp/mcpt/fake.py $SOCK /tmp/mcpt/fake/f3 & F3=$!
+for i in $(seq 1 50); do [ -e /tmp/mcpt/fake/f3 ] && break; sleep 0.1; done
+chmod 2750 /run/aigate; chown root:gatesock $SOCK; chmod 660 $SOCK
+distrust "監聽端程序是 aiagent"
+pkill -f "/tmp/mcpt/fake.py"; wait $FP $F3 2>/dev/null
+rm -rf $SOCK /tmp/mcpt/fake /tmp/mcpt/f2
 echo "MCP SUMMARY pass=$P fail=$F"
 [ "$F" = 0 ]

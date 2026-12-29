@@ -11,12 +11,12 @@ RUN set -eu; \
     groupadd gatesock; \
     usermod -aG gatesock aigate; \
     usermod -aG gatesock aiagent; \
-    install -d -o root -g root -m 755 /opt/aigate /srv/aigate; \
+    install -d -o root -g root -m 755 /opt/aigate /srv/aigate /etc/aigate; \
     install -d -o aigate -g aigate -m 700 /srv/aigate/protected; \
     install -d -o root -g root -m 700 /srv/aigate/log; \
     install -d -o aigate -g gatesock -m 2750 /run/aigate
 
-COPY gate/gate.py gate/gate_plus.py gate/gate_strict.py gate/adapters.py gate/approval_web.py mcp/mcp_gate.py /opt/aigate/
+COPY gate/gate.py gate/gate_plus.py gate/gate_strict.py gate/adapters.py gate/approval_web.py gate/recert.py gate/appendix6.py mcp/mcp_gate.py /opt/aigate/
 COPY docker/ai-run /usr/local/bin/ai-run
 RUN chmod 644 /opt/aigate/*.py && chown root:root /opt/aigate/*.py \
     && chmod 755 /usr/local/bin/ai-run && chown root:root /usr/local/bin/ai-run

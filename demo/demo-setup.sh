@@ -49,7 +49,7 @@ tar -C "$REPO_DIR" --exclude=./.git --exclude=./demo/.work --exclude=__pycache__
 ssh_vm 'cd /root/Messiahs && ls && sha256sum gate/*.py gate/*.sh'
 
 echo "== 6. apt-get update，執行 gate/setup.sh =="
-ssh_vm 'apt-get update >/dev/null 2>&1 || apt-get update; cd /root/Messiahs/gate && sh setup.sh'
+ssh_vm 'apt-get update >/dev/null 2>&1 || apt-get update; DEBIAN_FRONTEND=noninteractive apt-get install -y nftables tcpdump >/dev/null; cd /root/Messiahs/gate && sh setup.sh'
 
 echo "== 7. 放入示範腳本並確認狀態 =="
 scp_vm "$DEMO_DIR/demo-guest.sh" root@127.0.0.1:/usr/local/sbin/aigate-demo.sh

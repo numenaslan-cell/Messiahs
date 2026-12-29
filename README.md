@@ -2,25 +2,29 @@
 
 [![CI](https://github.com/numenaslan-cell/Messiahs/actions/workflows/ci.yml/badge.svg)](https://github.com/numenaslan-cell/Messiahs/actions/workflows/ci.yml)
 
-版本：1.0.0（見 [VERSION](VERSION)、[CHANGELOG.md](CHANGELOG.md)）
+版本：1.1.0（見 [VERSION](VERSION)、[CHANGELOG.md](CHANGELOG.md)、[發布說明](RELEASE_NOTES_v1.1.0.md)）
 
 作者：Messiah D（Messiah D，GitHub @numenaslan-cell）
 
 [English README](README.en.md)
 
-本專案收錄「AI憲法」（2026-12-25 版，共十六條與附則）全文，以及其附錄的執行代碼：一套作業系統層強制隔離的 AI 高風險動作閘門。草擬過程有 AI 工具協助，但概念與決定屬於作者。
+本專案收錄「AI憲法」（2026-12-27 版，共二十三條與附則）全文，以及其附錄的執行代碼：一套作業系統層強制隔離的 AI 高風險動作閘門。草擬過程有 AI 工具協助，但概念與決定屬於作者。
 
 ## 內容
 
-- [CONSTITUTION.md](CONSTITUTION.md)：憲法全文（第一條至第十六條、附則六位元狀態規則、修憲與編輯紀錄、附錄代碼）
+- [CONSTITUTION.md](CONSTITUTION.md)：憲法全文（第一條至第二十三條、附則六位元狀態規則、修憲與編輯紀錄、附錄代碼）
 - `install.sh`：一鍵安裝與管理腳本（Linux），整合 `gate/setup.sh`、MCP 伺服器安裝、最小權限 `/etc/sudoers.d/aigate-mcp`（`visudo` 驗證）、`doctor` 自我檢查、Claude Desktop／Cursor 設定輸出與 `uninstall`
+- `gate/recert.py`：第十七條換版重驗
+- `gate/appendix6.py`：附則六位元燈號、token 罰則與升位
+- `gate/egress.sh`：第二十條 aiagent 斷網與 DNS 封鎖
+- `gate/agent_cli.py`、`gate/AGENT_RULES.md`：agent 終端機的 `aigate` 指令與規則
 - `demo/install-test.sh`：`install.sh` 端對端測試（在 demo VM 內以 root 執行）
 - `Dockerfile`／`docker-compose.yml`：Docker 快速試用映像（僅供零主機改動試用，見下方安全邊界說明）
 - `gate/gate.py`：閘門本體
 - `gate/gate_plus.py`：補充代碼（六位元附則、查個人資料例外、外部工具接口）
 - `gate/gate_strict.py`：查證代碼（來源查證已併入 gate.py，本檔保留相容，行為與 gate_plus.py 相同）
 - `gate/adapters.py`：可插拔外部行動轉接器與設定檔載入器（預設停用，僅由 `0600 root:root` 的 `/etc/aigate/config.json` 啟用；內建 HTTPS 白名單 Webhook POST 轉接器與 `spend` 單次／每日上限檢查）
-- `gate/approval_web.py`：閘門內建網頁／手機審批頁與選用推播通知（預設監聽 `127.0.0.1:8787`，採 root 專屬密鑰與單次隨機權杖防自批／防重放，逾時預設拒絕）
+- `gate/approval_web.py`：閘門內建網頁／手機審批頁與選用推播通知（預設監聽 `127.0.0.1:8787`，採每人裝置密鑰（approval_web.approvers，舊單一密鑰相容）與單次隨機權杖，申請者不得自批防自批／防重放，逾時預設拒絕）
 - `demo/verify-test.sh`：來源查證測試（在 demo VM 內以 root 執行；`MODE=local` 改用 VM 內的本機 HTTP 伺服器當來源）
 - `gate/setup.sh`：帳號隔離腳本（僅限 Linux），並對 aiagent、aigate 帳號開啟系統稽核（auditd）；安裝啟動入口 `/usr/local/bin/ai-run`
 - `demo/bypass-test.sh`：同帳號繞過測試（在 demo VM 內以 root 執行；`demo/demo-run.sh` 會在示範後接著執行）
@@ -69,6 +73,15 @@ sudo aigate-start
 # 自我檢查（帳號鎖定、root 專用紀錄／金鑰、setuid ACL、auditd、visudo、MCP initialize/tools-list）：
 sudo ./install.sh doctor
 
+# aiagent 斷網（第二十條，含 DNS 封鎖）在 install 時預設啟用，開機自動套用。
+# 需要 nftables 與 systemd；缺少時 install 會停止。
+# 若 agent 需要連特定 IP（DNS 仍不放行，請把名稱寫進 /etc/hosts）：
+sudo ./install.sh install --egress-allow 203.0.113.10,198.51.100.0/24
+sudo ./install.sh enable-egress 203.0.113.10      # 安裝後變更允許清單
+# 明確不啟用斷網（第二十條的主機層斷網將屬未實施）：
+sudo ./install.sh install --no-egress
+sudo ./install.sh disable-egress
+
 # 隨時重新印出 Claude Desktop 與 Cursor 的 MCP 設定（不需 root）：
 ./install.sh mcp-config
 
@@ -86,6 +99,8 @@ docker compose run --rm --name messiahs-gate aigate
 printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}\n' \
   | docker exec -i messiahs-gate /usr/local/bin/ai-run python3 -B /opt/aigate/mcp_gate.py
 ```
+
+容器內同樣適用第十七條換版重驗。要試高風險行動，須另開終端機執行 `docker exec -it messiahs-gate python3 -B /opt/aigate/recert.py certify --version tryout`。
 
 Docker 安全邊界說明：容器模式僅在容器內部做帳號隔離，**不含**核心 `auditd` 稽核與 `chattr +a` 只能附加紀錄保護，也無法約束容器外的 AI 工具，僅適合作為快速試用或容器內 MCP 實驗。要獲得主機層級的作業系統強制隔離，必須在 Linux 主機上執行 `sudo ./install.sh install`。
 
@@ -156,14 +171,14 @@ AI 經 socket 送的請求格式（摘自代碼說明）：
   - `/etc/aigate/config.json`：外部轉接器、花費上限、網頁審批、推播通知與來源查證代理設定。
   - `/etc/aigate/approval.secret`：網頁／手機審批專用密鑰（啟動後由 `sudo cat /etc/aigate/approval.secret` 查看）。
 - **可插拔外部轉接器（`gate/adapters.py`）**：`send_external`、`spend`、`publish` 預設全部停用；未啟用時維持原行為一律不執行。內建通用 Webhook POST 轉接器強制 HTTPS 與 `allowed_hosts` 白名單。`spend` 必須附明確 `amount` 與 `currency`，並受 `per_action_cap` 與 `daily_cap`（依防竄改 `log.jsonl` 計算）限制；超限一律直接拒絕，絕不自動放行。
-- **網頁／手機審批（`gate/approval_web.py`）**：由閘門程序直接提供，預設僅監聽 `127.0.0.1:8787`（建議用 Cloudflare Tunnel 加 Cloudflare Access 由手機開啟一鍵批准／拒絕／喊停）。每次請求綁定一次性隨機權杖並須通過 root 密鑰驗證，防 `aiagent` 自批、防偽造、防重放；審批逾時預設拒絕（預設 120 秒）；稽核紀錄會記載審批者與審批管道（`terminal`／`web`／`timeout`）。可選用 `ntfy` 或通用 webhook 推播（預設關閉，推播內容絕不含密鑰或權杖）。終端機審批完全保留；「自我終結」的「恢復」仍僅限閘門終端機。
+- **網頁／手機審批（`gate/approval_web.py`）**：由閘門程序直接提供，預設僅監聽 `127.0.0.1:8787`（建議用 Cloudflare Tunnel 加 Cloudflare Access 由手機開啟一鍵批准／拒絕／喊停）。每次請求綁定一次性隨機權杖並須通過批准者個人裝置密鑰驗證，防 `aiagent` 自批、防偽造、防重放；審批逾時預設拒絕（預設 120 秒）；稽核紀錄會記載審批者與審批管道（`terminal`／`web`／`timeout`）。可選用 `ntfy` 或通用 webhook 推播（預設關閉，推播內容絕不含密鑰或權杖）。token 罰則：違規扣 agent 額度（設定 token_penalty，預設初始 1000、基數 100、累犯加倍），歸零停高風險，終端機「補額度 N」只補額度不亮燈。終端機審批完全保留；「自我終結」的「恢復」仍僅限閘門終端機。
 - **審批密鑰輪替與停用網頁審批（手機遺失或密鑰外洩時）**：只能由 root 執行，AI 帳號不能觸發或阻止。指令：`sudo ./install.sh rotate-approval-secret`、`sudo ./install.sh disable-web-approval`，或在閘門終端機輸入「輪替審批密鑰」／「停用網頁審批」。輪替後舊密鑰、舊登入工作階段與舊一次性權杖立即失效；輪替或停用時所有待審批請求立即作廢並視為拒絕，並寫入閘門紀錄（紀錄不含密鑰）。新密鑰不會印出，請以 `sudo cat /etc/aigate/approval.secret` 查看。停用後終端機審批仍可使用；重新啟用：`sudo ./install.sh install --enable-web-approval`。測試：`demo/approval-rotate-test.sh`。
 - **遠端手機審批（建議：Cloudflare Tunnel + Cloudflare Access）**：審批頁預設只監聽 `127.0.0.1`。建議用遠端管理、以權杖執行的 `cloudflared` 通道，把 `http://127.0.0.1:8787` 發布到你自己的主機名稱，並在前面放 Cloudflare Access 自架應用。Access 使用可重複使用的 Allow 政策，只允許你自己的 email，登入方式用 One-time PIN。Access 只是外層；通過之後仍須輸入 root 專屬審批密鑰，並使用該筆請求的一次性權杖。
   - `./install.sh cloudflare-tunnel --hostname <你的主機名稱>` 會印出上述步驟。它只印說明，不會登入或修改你的 Cloudflare 帳號，也不會讀取 API 權杖。帳號設定由你自己完成。`sudo ./install.sh cloudflare-tunnel --hostname <你的主機名稱> --mark` 只寫入本機標記，供 doctor 檢查。
   - `./install.sh remote-approval` 印出同一套建議做法。
   - 啟用 Tunnel 後，`sudo ./install.sh doctor` 會檢查審批頁是否仍只監聽 `127.0.0.1`。
   - 若請求帶有 `Cf-Access-Authenticated-User-Email`，閘門可把它記入稽核紀錄的 `access_email`，並標明 `access_email_verified: false`。這個標頭不是驗證，不能取代審批密鑰。
-  - 若要讓閘門直接監聽非本機位址，須在 `/etc/aigate/config.json` 的 `approval_web` 設定 `tls_cert` 與 `tls_key`（歸 root，私鑰 0600）；沒有 TLS 時閘門拒絕啟動審批頁。遠端連入仍須輸入 root 專屬審批密鑰，並受錯誤次數限制。
+  - 若要讓閘門直接監聽非本機位址，須在 `/etc/aigate/config.json` 的 `approval_web` 設定 `tls_cert` 與 `tls_key`（歸 root，私鑰 0600）；沒有 TLS 時閘門拒絕啟動審批頁。遠端連入仍須輸入個人裝置密鑰，並受錯誤次數限制。
   - 文件：[Cloudflare One](https://developers.cloudflare.com/cloudflare-one/)、[建立通道與發布應用](https://developers.cloudflare.com/tunnel/get-started/)、[通道權杖](https://developers.cloudflare.com/tunnel/reference/tunnel-tokens/)、[Access 自架應用](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/)、[可重複使用的 Access 政策](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/policy-management/)、[One-time PIN](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/)。
   - 附註：Tailscale serve 可在自己的 tailnet 內轉送本機審批頁，但不是建議做法；不要使用會公開到網際網路的 Tailscale funnel。
   - 測試：`demo/remote-approval-test.sh`（在 VM 內以自簽憑證的 HTTPS 反向代理模擬遠端路徑）。
@@ -172,6 +187,16 @@ AI 經 socket 送的請求格式（摘自代碼說明）：
 ## MCP 伺服器
 
 2026-12-15 依用戶回覆「加」新增 `mcp/mcp_gate.py`。它把 AI 工具的 MCP 工具呼叫轉成一行 JSON 送到 /run/aigate/gate.sock，並把閘門回覆原樣交回；不批准、不繞過，批准仍在閘門終端機進行。須以 aiagent 身分執行，例如 `sudo /usr/local/bin/ai-run python3 -B /opt/aigate/mcp_gate.py`。它只約束 AI 經它送出的行動；AI 若有其他工具，仍可在閘門之外行動，除非依 setup.sh 以 aiagent 帳號部署。詳見 [mcp/README.md](mcp/README.md)。
+
+## 斷網、socket 固定與確認欄（v1.1.0）
+
+- 斷網與 DNS：`install.sh install` 預設啟用 `gate/egress.sh`，aiagent 不能連外。DNS、DoT、mDNS、LLMNR 等埠即使在允許清單內也不放行；systemd-resolved、nscd、avahi、sssd、unbound、winbind 等本機代查服務，以及 ssh 本機轉接、postfix、snapd、cups、tor、networkd 與 hostnamed varlink 等 socket 對 aiagent 關閉；aiagent 也不能呼叫系統 D-Bus 上的服務。閘門與 aigate 不受影響。
+- 開機自動套用：root 擁有的 `aigate-egress.service`（oneshot）在 network-online 與使用者登入之前套用，允許清單存在 `/etc/aigate/egress.allow`。服務失效時 `ai-run` 與 `aigate-start` 拒絕啟動。`uninstall` 會一併移除。
+- 缺少 nftables 或 systemd 時安裝停止。只有 `--no-egress` 或 `disable-egress` 能明確停用；重跑 `install` 而未加 `--no-egress` 會恢復預設啟用。`doctor` 在斷網未啟用、只手動套用或不完整時判定失敗，明確停用時只警告（加 `--require-egress` 仍為失敗）。
+- 斷網限制與實測範圍：只在 Debian 13 + systemd-resolved + dbus-daemon 的 VM 實測。nscd、avahi、sssd、unbound、winbind、postfix、snapd、dbus-broker 等沒有接真正的服務實測，其中部分只用模擬 socket 驗證封鎖機制。允許清單內的主機若轉送資料或在其他埠提供 DNS，仍可能外帶。journald、systemd notify、uuidd、userdb 等 socket 沒有關閉；若把 journal 轉送到遠端，寫入的內容會跟著送出。抽象命名空間 socket 與清單以外的本機服務不在涵蓋範圍。
+- 固定 socket：`mcp_gate.py` 與 `agent_cli.py` 只連 /run/aigate/gate.sock。`AIGATE_SOCK` 或 `--socket` 指定其他路徑時拒絕執行；連線前後檢查 socket 的擁有者、群組、權限與監聽端身分。
+- 確認欄：終端機與網頁用同一個函式產生確認字串並逐字比對。頭尾空白、連續空白、控制與隱形字元寫成跳脫碼（例如 `\u0020` 是一個空白），反斜線寫成兩個，用戶照畫面輸入。
+- 同形字：採白名單。漢字、假名、注音、韓文音節與常見中文標點照常顯示；其他非 ASCII 字元（西里爾、希臘、帶音標拉丁字母、全形英數、數學字母、表情符號等）在摘要與確認欄都寫成跳脫碼（例如西里爾 а 顯示為 `\u0430`），並顯示「含非 ASCII 字元」警示。確認時輸入畫面上的寫法。這也會影響正常的俄文、法文等內容。漢字之間外觀相近的字不在處理範圍。
 
 ## 授權
 

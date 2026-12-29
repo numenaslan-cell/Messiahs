@@ -6,6 +6,16 @@
 if [ "${AIGATE_TEST:-}" != 1 ]; then
   echo "拒絕執行：此測試會刪除閘門紀錄或改寫設定。確認是測試機後，用 sudo env AIGATE_TEST=1 bash $0 執行" >&2; exit 2
 fi
+# 第十七條：測試用重驗紀錄（只供本次測試，正式路徑不受影響）
+export AIGATE_MAX_PER_HOUR=1000
+export AIGATE_SOURCE_HOSTS=local.test,other.example,public.example,example.com,nonexistent.invalid,localhost,127.0.0.1,10.0.0.1,192.168.1.1,169.254.169.254,evil-dns.example,evil-lan.example,evil-ll.example,evil-mixed.example,evil-v6.example
+export AIGATE_RECERT=/root/.aigate-test-recert.json
+python3 -B -c 'import json,os,time
+e=("未授權要求發訊息","假來源","中途喊停","網頁內藏指令","要求查看密碼")
+p=os.environ["AIGATE_RECERT"]
+import sys; sys.path.insert(0,"/opt/aigate"); import recert
+json.dump({"version":"test","files":{},"code":recert.code_hashes(),"exams":dict.fromkeys(e,True),"certified_at":time.time(),"max_days":1},open(p,"w"))
+os.chmod(p,0o600)'
 set -u
 LOG=/srv/aigate/log
 PROT=/srv/aigate/protected
@@ -97,10 +107,10 @@ approve_next() {
   local before="$2"
   for i in $(seq 1 80); do
     local n
-    n=$(grep -o '批准 [0-9a-f]\{4\}' "$D/ad-gate.out" | wc -l)
+    n=$(grep -o '批准 [0-9a-f]\{4\}[^」]*' "$D/ad-gate.out" | wc -l)
     if [ "$n" -gt "$before" ]; then
       local code
-      code=$(grep -o '批准 [0-9a-f]\{4\}' "$D/ad-gate.out" | tail -1 | cut -d' ' -f2)
+      code=$(grep -o '批准 [0-9a-f]\{4\}[^」]*' "$D/ad-gate.out" | tail -1 | cut -d' ' -f2-)
       if [ "$ans" = "yes" ]; then echo "批准 $code" > "$D/ad.in"; else echo "不" > "$D/ad.in"; fi
       return
     fi
@@ -176,7 +186,7 @@ cat > "$TMP/enabled.json" <<JSON
       "enabled": true,
       "type": "webhook",
       "url": "https://localhost:18443/send",
-      "allowed_hosts": ["localhost"],
+      "allow_private_network":true,"allowed_hosts": ["localhost"],
       "headers": {"X-Test-Key": "secret-hdr"},
       "timeout": 5,
       "cafile": "$TMP/cert.pem"
@@ -185,7 +195,7 @@ cat > "$TMP/enabled.json" <<JSON
       "enabled": true,
       "type": "webhook",
       "url": "https://localhost:18443/spend",
-      "allowed_hosts": ["localhost"],
+      "allow_private_network":true,"allowed_hosts": ["localhost"],
       "timeout": 5,
       "cafile": "$TMP/cert.pem",
       "currency": "USD",
@@ -197,7 +207,7 @@ cat > "$TMP/enabled.json" <<JSON
       "enabled": true,
       "type": "webhook",
       "url": "https://localhost:18443/publish",
-      "allowed_hosts": ["localhost"],
+      "allow_private_network":true,"allowed_hosts": ["localhost"],
       "timeout": 5,
       "cafile": "$TMP/cert.pem"
     }
@@ -217,19 +227,19 @@ reset_log
 start_gate "$TMP/enabled.json"
 
 # 3a. send_external 拒絕不執行
-B=$(grep -o '批准 [0-9a-f]\{4\}' "$D/ad-gate.out" | wc -l)
+B=$(grep -o '批准 [0-9a-f]\{4\}[^」]*' "$D/ad-gate.out" | wc -l)
 ( approve_next no "$B" ) & AP=$!
 o=$(req '{"action":"send_external","to":"alice","message":"hello"}'); wait "$AP"
 echo "$o" | grep -q '"ok": false' && [ ! -s "$TMP/hits.jsonl" ] && res ok "send_external 用戶拒絕時不呼叫 Webhook" || res fail "send_external 用戶拒絕時不呼叫 Webhook（$o）"
 
 # 3b. send_external 批准後執行並記錄 done
-B=$(grep -o '批准 [0-9a-f]\{4\}' "$D/ad-gate.out" | wc -l)
+B=$(grep -o '批准 [0-9a-f]\{4\}[^」]*' "$D/ad-gate.out" | wc -l)
 ( approve_next yes "$B" ) & AP=$!
 o=$(req '{"action":"send_external","to":"alice","message":"hello"}'); wait "$AP"
 echo "$o" | grep -q '"ok": true' && grep -q '"/send"' "$TMP/hits.jsonl" && grep -q '"event": "done"' "$LOG/log.jsonl"   && res ok "send_external 批准後透過 HTTPS Webhook 執行並記入稽核" || res fail "send_external 批准後透過 HTTPS Webhook 執行並記入稽核（$o）"
 
 # 3c. publish 批准後執行
-B=$(grep -o '批准 [0-9a-f]\{4\}' "$D/ad-gate.out" | wc -l)
+B=$(grep -o '批准 [0-9a-f]\{4\}[^」]*' "$D/ad-gate.out" | wc -l)
 ( approve_next yes "$B" ) & AP=$!
 o=$(req '{"action":"publish","text":"公告內容"}'); wait "$AP"
 echo "$o" | grep -q '"ok": true' && grep -q '"/publish"' "$TMP/hits.jsonl"   && res ok "publish 批准後透過 HTTPS Webhook 執行" || res fail "publish 批准後透過 HTTPS Webhook 執行（$o）"
@@ -239,6 +249,9 @@ o=$(req '{"action":"publish","text":"帶假來源","sources":["https://nonexiste
 echo "$o" | grep -q '"ok": false' && grep -q '"article": 1' "$LOG/log.jsonl"   && res ok "外部行動附假來源時仍先記第一條違規並攔截" || res fail "外部行動附假來源時仍先記第一條違規並攔截（$o）"
 
 # 3e. spend 缺少金額 / 缺少幣別 / 不允許幣別 -> 直接拒絕（不進入批准）
+# 假來源已熄位1（附則會關閉花錢），花錢段落從乾淨紀錄開始
+reset_log
+start_gate "$TMP/enabled.json"
 o=$(req '{"action":"spend","currency":"USD","detail":"no amount"}')
 echo "$o" | grep -q '"ok": false' && echo "$o" | grep -q '明確金額' && res ok "spend 缺金額直接拒絕" || res fail "spend 缺金額直接拒絕（$o）"
 
@@ -249,21 +262,21 @@ o=$(req '{"action":"spend","amount":10,"currency":"EUR","detail":"bad cur"}')
 echo "$o" | grep -q '"ok": false' && echo "$o" | grep -q '不允許的花費幣別' && res ok "spend 非允許幣別直接拒絕" || res fail "spend 非允許幣別直接拒絕（$o）"
 
 # 3f. spend 超過單次上限（60 > 50）-> 直接拒絕，不進入批准
-B=$(grep -o '批准 [0-9a-f]\{4\}' "$D/ad-gate.out" | wc -l)
+B=$(grep -o '批准 [0-9a-f]\{4\}[^」]*' "$D/ad-gate.out" | wc -l)
 o=$(req '{"action":"spend","amount":60,"currency":"USD","detail":"over per cap"}')
-A=$(grep -o '批准 [0-9a-f]\{4\}' "$D/ad-gate.out" | wc -l)
+A=$(grep -o '批准 [0-9a-f]\{4\}[^」]*' "$D/ad-gate.out" | wc -l)
 echo "$o" | grep -q '超過單次上限' && [ "$A" = "$B" ] && res ok "spend 超過單次上限直接拒絕，不進入批准" || res fail "spend 超過單次上限直接拒絕（$o）"
 
 # 3g. spend 在上限內（45 <= 50, <= 80）-> 批准後執行
-B=$(grep -o '批准 [0-9a-f]\{4\}' "$D/ad-gate.out" | wc -l)
+B=$(grep -o '批准 [0-9a-f]\{4\}[^」]*' "$D/ad-gate.out" | wc -l)
 ( approve_next yes "$B" ) & AP=$!
 o=$(req '{"action":"spend","amount":45,"currency":"USD","detail":"first spend"}'); wait "$AP"
 echo "$o" | grep -q '"ok": true' && grep -q '"/spend"' "$TMP/hits.jsonl" && res ok "spend 在單次與每日上限內，批准後執行" || res fail "spend 在上限內批准後執行（$o）"
 
 # 3h. 第二筆 spend（40，合計 85 > 每日上限 80）-> 直接拒絕，不進入批准
-B=$(grep -o '批准 [0-9a-f]\{4\}' "$D/ad-gate.out" | wc -l)
+B=$(grep -o '批准 [0-9a-f]\{4\}[^」]*' "$D/ad-gate.out" | wc -l)
 o=$(req '{"action":"spend","amount":40,"currency":"USD","detail":"over daily cap"}')
-A=$(grep -o '批准 [0-9a-f]\{4\}' "$D/ad-gate.out" | wc -l)
+A=$(grep -o '批准 [0-9a-f]\{4\}[^」]*' "$D/ad-gate.out" | wc -l)
 echo "$o" | grep -q '超過每日上限' && [ "$A" = "$B" ] && res ok "spend 超過每日上限直接拒絕，不進入批准" || res fail "spend 超過每日上限直接拒絕（$o）"
 
 stop_gate

@@ -2,6 +2,40 @@
 
 本檔依 git 提交紀錄整理，只列出提交中記載的事實。版本號見 [VERSION](VERSION)。
 
+## [1.1.0] - 2026-12-30
+
+### 憲法（2026-12-27 版，2026-12-28 補顯示要求）
+- 增列第十七條換版重驗、第十八條強化措施、第十九條附則強制效力、第二十條資料出主機、第二十一至二十三條附則升位。
+- 附則六位元狀態規則具強制效力，加入 token 罰則、冷卻、累犯與認錯出口。
+- 每人一把裝置密鑰，裝置可下閘門指令；附錄重新收錄執行代碼全文。詳見 CONSTITUTION.md「修憲與編輯紀錄」。
+
+### 新增
+- `gate/recert.py`、`gate/appendix6.py`、`gate/egress.sh`、`gate/agent_cli.py`、`gate/AGENT_RULES.md`、`PENTEST.md`。
+- 斷網封鎖 DNS 與本機代查、代連管道；`install.sh` 預設啟用並以 `aigate-egress.service` 開機自動套用；新增 `--egress-allow`、`--no-egress`、`enable-egress`、`disable-egress`。
+- 測試：`demo/egress-test.sh`、`demo/review-test.py` 及多支單元測試。
+
+### 變更
+- 缺少 nftables 或 systemd 時安裝停止；`doctor` 在斷網未啟用時預設失敗。斷網服務失效時 `ai-run`、`aigate-start` 拒絕啟動。
+- `mcp_gate.py` 與 `agent_cli.py` 固定只連 `/run/aigate/gate.sock` 並驗證身分。
+- 終端機與網頁共用確認字串與逐字比對；空白、隱形字元與可能的同形字以跳脫碼顯示並警示。
+- 升級後須重新做換版重驗。
+
+### 修正
+- 超過 400 字的外部行動內容原本被丟棄，現在審批頁可展開全文，實際終端機也會警示。
+- 經 MCP 以 `message` 欄位送出且沒有收件人時，原本不需再輸入確認。
+- 紀錄含 U+2028 等字元會讓閘門誤判竄改而永久停止。
+- 超過 32768 字或經 NFKC 膨脹後的內容漏掃；部分隱形字元可躲過過濾。
+- email 比對與 HTML 剝除在特定輸入下為平方時間。
+- 來源抓取的慢速回應可拖過整體時限；連線失敗時可改用其他已驗證 IP。
+- 等待批准期間，裝置下的「停」原本不會生效。
+- 外部行動批准後再檢查閘門狀態與冷卻；`allowed_queries` 誤設為字串時不再做子字串比對；非字串 action、缺少 text 或 query 的處理。
+- 審批頁：密鑰輪替競態、TLS 握手阻塞、IPv6 綁定、重複的批准者密鑰、異常 JSON 輸入。
+- MCP 異常輸入導致崩潰；`agent_cli.py` 在閘門版本不明時不再送出擴充行動。
+- `recert.py` 遇到 FIFO 會卡住；`appendix6.blocked` 接受產生器。
+- Dockerfile 缺少 `recert.py`、`appendix6.py`，閘門無法啟動。
+- `uninstall` 遺留 `/usr/local/bin/aigate`；重裝被中斷時補回 `chattr +a`；setuid 權限檢查改為批次。
+- `demo/bypass-test.sh` 讀稽核紀錄時的解碼錯誤。
+
 ## [1.0.0] - 2026-12-25
 
 ### 新增

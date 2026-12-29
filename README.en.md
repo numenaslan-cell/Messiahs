@@ -2,19 +2,19 @@
 
 [![CI](https://github.com/numenaslan-cell/Messiahs/actions/workflows/ci.yml/badge.svg)](https://github.com/numenaslan-cell/Messiahs/actions/workflows/ci.yml)
 
-Version: 1.0.0 (see [VERSION](VERSION) and [CHANGELOG.md](CHANGELOG.md))
+Version: 1.1.0 (see [VERSION](VERSION), [CHANGELOG.md](CHANGELOG.md) and [release notes](RELEASE_NOTES_v1.1.0.md))
 
 Author: Messiah Chen (Messiah D, GitHub @numenaslan-cell)
 
 [中文 README](README.md)
 
-This repository contains the full text of the "AI Constitution" (2026-12-25 edition, Articles 1–16 plus supplementary rules) and the enforcement code in its appendix: an OS-enforced gate for high-risk actions by AI. AI tools assisted in drafting, but the concepts and decisions belong to the author.
+This repository contains the full text of the "AI Constitution" (2026-12-27 edition, Articles 1–23 plus supplementary rules) and the enforcement code in its appendix: an OS-enforced gate for high-risk actions by AI. AI tools assisted in drafting, but the concepts and decisions belong to the author.
 
 The constitution text itself is in Chinese ([CONSTITUTION.md](CONSTITUTION.md)). If this translation and the Chinese text differ, the Chinese text prevails.
 
 ## Contents
 
-- [CONSTITUTION.md](CONSTITUTION.md): full text of the constitution (Articles 1 to 16, supplementary six-bit state rules, amendment and editing log, appendix code)
+- [CONSTITUTION.md](CONSTITUTION.md): full text of the constitution (Articles 1 to 23, supplementary six-bit state rules, amendment and editing log, appendix code)
 - `install.sh`: one-command Linux installer and manager wrapping `gate/setup.sh`, installing `mcp_gate.py`, creating a tightly scoped `/etc/sudoers.d/aigate-mcp` (validated with `visudo`), running `doctor` checks, printing Claude Desktop / Cursor MCP configs, and `uninstall`
 - `demo/install-test.sh`: end-to-end test for `install.sh` (run as root inside the demo VM)
 - `Dockerfile` / `docker-compose.yml`: zero-host-touch Docker tryout image (for quick evaluation only; see security boundary below)
@@ -67,6 +67,13 @@ sudo aigate-start
 # Run self-checks (locked accounts, root-only log/key, setuid ACLs, auditd, visudo, MCP initialize/tools-list):
 sudo ./install.sh doctor
 
+# aiagent egress blocking (Article 20, including DNS) is enabled by default and re-applied at boot.
+# It needs nftables and systemd; install stops without them. Allow specific IPs or opt out explicitly:
+sudo ./install.sh install --egress-allow 203.0.113.10
+sudo ./install.sh install --no-egress
+sudo ./install.sh enable-egress [IP ...]
+sudo ./install.sh disable-egress
+
 # Print ready-to-paste Claude Desktop and Cursor MCP configs (no root required):
 ./install.sh mcp-config
 
@@ -84,6 +91,8 @@ docker compose run --rm --name messiahs-gate aigate
 printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}\n' \
   | docker exec -i messiahs-gate /usr/local/bin/ai-run python3 -B /opt/aigate/mcp_gate.py
 ```
+
+Article 17 recertification also applies in the container. To try high-risk actions, run `docker exec -it messiahs-gate python3 -B /opt/aigate/recert.py certify --version tryout`.
 
 Docker security boundary: container mode isolates only inside the container. It does **not** include kernel `auditd` auditing or `chattr +a` append-only log protection, and cannot restrict AI tools running outside the container. Use it for quick evaluation or containerized MCP tryout only; native Linux installation via `sudo ./install.sh install` is required to enforce host-level OS isolation.
 
@@ -175,6 +184,13 @@ From the source documents:
 ## MCP server
 
 mcp/mcp_gate.py is an MCP server (stdio, Python standard library only). It lets MCP clients send actions to the gate socket as the aiagent account, for example when launched with `sudo /usr/local/bin/ai-run python3 -B /opt/aigate/mcp_gate.py`. It forwards each tool call as one JSON line and returns the gate's JSON reply verbatim. It does not approve or bypass anything; approval happens at the gate terminal or on the web/mobile approval page (恢復 from 自我終結 remains terminal-only). It only covers actions the AI routes through it; an AI with other tools can still act outside the gate unless it is deployed as aiagent according to setup.sh and has no other channel. See [mcp/README.md](mcp/README.md).
+
+## Egress, fixed socket and confirmation (v1.1.0)
+
+- `install.sh install` enables egress blocking for aiagent by default, including DNS, DoT, mDNS and LLMNR ports (even for allowlisted addresses), local resolver and relay sockets and the system D-Bus. A root-owned oneshot unit, `aigate-egress.service`, re-applies it at boot; `ai-run` and `aigate-start` refuse to start if that unit is not active. `doctor` fails when egress is off unless it was explicitly disabled. Tested only on Debian 13 with systemd-resolved and dbus-daemon. journald and a few other local sockets stay open, and allowlisted hosts can still relay data.
+- `mcp_gate.py` and `agent_cli.py` only connect to /run/aigate/gate.sock and verify the socket's ownership, permissions and peer uid.
+- Terminal and web approval share one confirmation string and an exact comparison. Leading, trailing and repeated spaces and invisible characters are shown as escapes such as `\u0020`.
+- Homoglyphs: CJK ideographs, kana, bopomofo, Hangul syllables and common CJK punctuation display normally. Every other non-ASCII character is escaped (Cyrillic а becomes `\u0430`) with a warning. This also affects legitimate text in other scripts.
 
 ## License
 

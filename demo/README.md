@@ -87,4 +87,8 @@ bash demo/demo-stop.sh    # 正常關機（約 10 秒）
 - 稽核規則已鎖定，要修改必須重開機。
 - demo VM 的 ssh 只轉接到主機的 127.0.0.1，VM 的 root 只能用這把本機金鑰登入。
 
+`demo/egress-test.sh`（需 nftables、acl、tcpdump）測斷網後 aiagent 的 DNS 查詢不會離開主機；`demo/mcp-test.sh` 末段測 socket 固定與假閘門防護；確認欄逐字比對在 `approval-web-test.sh`、`approval-bind-test.sh` 與 `disclosure-test.py`。
+
 破壞性測試（會清除閘門紀錄、改寫 `/etc/aigate` 或解除安裝）須加上 `AIGATE_TEST=1` 才會執行，沒有時以結束碼 2 拒絕。
+
+v1.1.0：`demo/egress-test.sh` 另測其他本機 socket 與開機自動套用；`demo/install-test.sh` 測預設啟用斷網、`--no-egress` 與移除；`demo/mcp-test.sh` 同樣測 `agent_cli.py`；同形字測試在 `disclosure-test.py` 與 `approval-web-test.sh`；`demo/review-test.py`（不需 root）是全面檢視修正的回歸測試。

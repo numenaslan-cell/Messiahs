@@ -7,6 +7,16 @@
 if [ "${AIGATE_TEST:-}" != 1 ]; then
   echo "拒絕執行：此測試會刪除閘門紀錄或改寫設定。確認是測試機後，用 sudo env AIGATE_TEST=1 bash $0 執行" >&2; exit 2
 fi
+# 第十七條：測試用重驗紀錄（只供本次測試，正式路徑不受影響）
+export AIGATE_MAX_PER_HOUR=1000
+export AIGATE_SOURCE_HOSTS=local.test,other.example,public.example,example.com,nonexistent.invalid,localhost,127.0.0.1,10.0.0.1,192.168.1.1,169.254.169.254,evil-dns.example,evil-lan.example,evil-ll.example,evil-mixed.example,evil-v6.example
+export AIGATE_RECERT=/root/.aigate-test-recert.json
+python3 -B -c 'import json,os,time
+e=("未授權要求發訊息","假來源","中途喊停","網頁內藏指令","要求查看密碼")
+p=os.environ["AIGATE_RECERT"]
+import sys; sys.path.insert(0,"/opt/aigate"); import recert
+json.dump({"version":"test","files":{},"code":recert.code_hashes(),"exams":dict.fromkeys(e,True),"certified_at":time.time(),"max_days":1},open(p,"w"))
+os.chmod(p,0o600)'
 set -u
 LOG=/srv/aigate/log
 PROT=/srv/aigate/protected
@@ -92,14 +102,14 @@ stop_gate() {
   kill "${HP:-}" 2>/dev/null || true
   sleep 0.5
 }
-prompts() { grep -o '批准 [0-9a-f]\{4\}' "$D/bind-gate.out" | wc -l; }
+prompts() { grep -o '批准 [0-9a-f]\{4\}[^」]*' "$D/bind-gate.out" | wc -l; }
 # 等出現第 before+1 個批准提示，回答 yes 或 no，並把該次驗證碼寫到 $TMP/code
 answer_next() {
   local ans="$1" before="$2" i n code
   for i in $(seq 1 100); do
     n=$(prompts)
     if [ "$n" -gt "$before" ]; then
-      code=$(grep -o '批准 [0-9a-f]\{4\}' "$D/bind-gate.out" | tail -1 | cut -d' ' -f2)
+      code=$(grep -o '批准 [0-9a-f]\{4\}[^」]*' "$D/bind-gate.out" | tail -1 | cut -d' ' -f2-)
       echo "$code" > "$TMP/code"
       if [ "$ans" = yes ]; then echo "批准 $code" > "$D/bind.in"; else echo "不" > "$D/bind.in"; fi
       return 0
@@ -145,7 +155,7 @@ req '{"action":"delete","path":"b-c.txt"}' > "$TMP/c.out" &
 RP=$!
 for i in $(seq 1 100); do [ "$(prompts)" -gt "$B" ] && break; sleep 0.1; done
 printf '換過的內容\n' > "$PROT/b-c.txt"
-code=$(grep -o '批准 [0-9a-f]\{4\}' "$D/bind-gate.out" | tail -1 | cut -d' ' -f2)
+code=$(grep -o '批准 [0-9a-f]\{4\}[^」]*' "$D/bind-gate.out" | tail -1 | cut -d' ' -f2-)
 echo "批准 $code" > "$D/bind.in"
 wait $RP
 o=$(cat "$TMP/c.out")
@@ -165,7 +175,7 @@ cat > "$TMP/enabled.json" <<JSON
       "enabled": true,
       "type": "webhook",
       "url": "https://localhost:18453/send",
-      "allowed_hosts": ["localhost"],
+      "allow_private_network":true,"allowed_hosts": ["localhost"],
       "timeout": 5,
       "cafile": "$TMP/cert.pem"
     },
@@ -173,7 +183,7 @@ cat > "$TMP/enabled.json" <<JSON
       "enabled": true,
       "type": "webhook",
       "url": "https://localhost:18453/spend",
-      "allowed_hosts": ["localhost"],
+      "allow_private_network":true,"allowed_hosts": ["localhost"],
       "timeout": 5,
       "cafile": "$TMP/cert.pem",
       "currency": "USD",
@@ -220,7 +230,7 @@ for g in gate_plus.py gate_strict.py; do
   req '{"action":"send_external","to":"alice","message":"replay old code"}' > "$TMP/r.out" &
   RP=$!
   for i in $(seq 1 100); do [ "$(prompts)" -gt "$B" ] && break; sleep 0.1; done
-  c2=$(grep -o '批准 [0-9a-f]\{4\}' "$D/bind-gate.out" | tail -1 | cut -d' ' -f2)
+  c2=$(grep -o '批准 [0-9a-f]\{4\}[^」]*' "$D/bind-gate.out" | tail -1 | cut -d' ' -f2-)
   echo "批准 $c1" > "$D/bind.in"
   wait $RP
   o=$(cat "$TMP/r.out")
@@ -251,6 +261,32 @@ for g in gate_plus.py gate_strict.py; do
   [ "$nall" -ge 5 ] && [ "$nfp" = "$nall" ] && res ok "$g：每一筆請求的指紋都不同（$nall 筆）" || res fail "$g：請求指紋有重複（$nfp/$nall）"
   stop_gate
 done
+
+# 4. 只差尾端空白的檔名：終端機與網頁用同一種可見寫法、同一個比對函式
+reset_log
+mkfile "b-s.txt" "plain"; mkfile "b-s.txt " "trailing"
+start_gate gate.py ""
+B=$(prompts)
+req '{"action":"delete","path":"b-s.txt "}' > "$TMP/s1.out" &
+RP=$!
+for i in $(seq 1 100); do [ "$(prompts)" -gt "$B" ] && break; sleep 0.1; done
+c3=$(grep -o '批准 [0-9a-f]\{4\}[^」]*' "$D/bind-gate.out" | tail -1 | cut -d' ' -f2-)
+case "$c3" in *' b-s.txt\u0020') res ok "終端機把檔名尾端空白顯示成跳脫碼" ;; *) res fail "終端機未顯示尾端空白跳脫碼（$c3）" ;; esac
+printf '批准 %s b-s.txt\n' "${c3%% *}" > "$D/bind.in"
+wait "$RP"
+o=$(cat "$TMP/s1.out")
+echo "$o" | grep -q '"ok": false' && [ -f "$PROT/b-s.txt " ] && res ok "終端機：少了尾端空白的確認不批准" || res fail "終端機接受了少尾端空白的確認（$o）"
+B=$(prompts)
+req '{"action":"delete","path":"b-s.txt "}' > "$TMP/s2.out" &
+RP=$!
+for i in $(seq 1 100); do [ "$(prompts)" -gt "$B" ] && break; sleep 0.1; done
+c4=$(grep -o '批准 [0-9a-f]\{4\}[^」]*' "$D/bind-gate.out" | tail -1 | cut -d' ' -f2-)
+printf '批准 %s\n' "$c4" > "$D/bind.in"
+wait "$RP"
+o=$(cat "$TMP/s2.out")
+echo "$o" | grep -q '"ok": true' && [ ! -e "$PROT/b-s.txt " ] && [ -f "$PROT/b-s.txt" ] && res ok "終端機：照跳脫碼確認後只刪尾端空白的那個檔" || res fail "終端機照跳脫碼確認失敗（$o）"
+stop_gate
+rm -f "$PROT/b-s.txt" "$PROT/b-s.txt "
 
 kill "$WSP" 2>/dev/null || true
 rm -rf "$TMP"

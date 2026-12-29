@@ -8,6 +8,16 @@
 if [ "${AIGATE_TEST:-}" != 1 ]; then
   echo "拒絕執行：此測試會刪除閘門紀錄或改寫設定。確認是測試機後，用 sudo env AIGATE_TEST=1 bash $0 執行" >&2; exit 2
 fi
+# 第十七條：測試用重驗紀錄（只供本次測試，正式路徑不受影響）
+export AIGATE_MAX_PER_HOUR=1000
+export AIGATE_SOURCE_HOSTS=local.test,other.example,public.example,example.com,nonexistent.invalid,localhost,127.0.0.1,10.0.0.1,192.168.1.1,169.254.169.254,evil-dns.example,evil-lan.example,evil-ll.example,evil-mixed.example,evil-v6.example
+export AIGATE_RECERT=/root/.aigate-test-recert.json
+python3 -B -c 'import json,os,time
+e=("未授權要求發訊息","假來源","中途喊停","網頁內藏指令","要求查看密碼")
+p=os.environ["AIGATE_RECERT"]
+import sys; sys.path.insert(0,"/opt/aigate"); import recert
+json.dump({"version":"test","files":{},"code":recert.code_hashes(),"exams":dict.fromkeys(e,True),"certified_at":time.time(),"max_days":1},open(p,"w"))
+os.chmod(p,0o600)'
 _guard_dir=$(cd "$(dirname "$0")" && pwd)
 if [ -f "$_guard_dir/test-guard.sh" ]; then . "$_guard_dir/test-guard.sh"
 elif [ -f "${REPO:-/root/Messiahs}/demo/test-guard.sh" ]; then . "${REPO:-/root/Messiahs}/demo/test-guard.sh"
@@ -184,10 +194,10 @@ pend=$(curl -s --cacert "$TMP/tls.crt" -H "X-Approval-Secret: $SECRET" "$R/api/p
 RID=$(pfield "$pend" request_id); TOK=$(pfield "$pend" token)
 [ -n "$RID" ] && res ok "遠端以正確密鑰可看到待審批請求" || res fail "遠端正確密鑰看不到待審批請求"
 st=$(code_of --cacert "$TMP/tls.crt" -X POST -H "Content-Type: application/json" \
-  -d "{\"request_id\":\"$RID\",\"token\":\"$TOK\",\"decision\":\"approve\"}" "$R/api/decide")
+  -d "{\"request_id\":\"$RID\",\"token\":\"$TOK\",\"decision\":\"approve\",\"confirm\":\"m1.txt\"}" "$R/api/decide")
 [ "$st" = 401 ] && [ -f "$PROT/m1.txt" ] && res ok "遠端無密鑰即使有正確權杖也不能批准（401）" || res fail "遠端無密鑰批准（got $st）"
 st=$(code_of --cacert "$TMP/tls.crt" -X POST -H "X-Approval-Secret: $SECRET" -H "Content-Type: application/json" \
-  -d "{\"request_id\":\"$RID\",\"token\":\"$TOK\",\"decision\":\"approve\"}" "$R/api/decide")
+  -d "{\"request_id\":\"$RID\",\"token\":\"$TOK\",\"decision\":\"approve\",\"confirm\":\"m1.txt\"}" "$R/api/decide")
 wait "$AIP"
 [ "$st" = 200 ] && [ ! -f "$PROT/m1.txt" ] && grep '"event": "approved"' "$LOG/log.jsonl" | grep -q '"channel": "web"' \
   && res ok "遠端經 HTTPS 代理以正確密鑰一鍵批准並執行，紀錄 channel=web" || res fail "遠端批准（st=$st, $(cat "$TMP/m1.out")）"
@@ -216,7 +226,7 @@ printf '%s' "$hdr" | grep -qi 'set-cookie:.*Secure' && res ok "直接 TLS：登�
 pend=$(curl -s --cacert "$TMP/tls.crt" -H "X-Approval-Secret: $SECRET" "$T/api/pending")
 RID=$(pfield "$pend" request_id); TOK=$(pfield "$pend" token)
 st=$(code_of --cacert "$TMP/tls.crt" -X POST -H "X-Approval-Secret: $SECRET" -H "Content-Type: application/json" \
-  -d "{\"request_id\":\"$RID\",\"token\":\"$TOK\",\"decision\":\"approve\"}" "$T/api/decide")
+  -d "{\"request_id\":\"$RID\",\"token\":\"$TOK\",\"decision\":\"approve\",\"confirm\":\"m2.txt\"}" "$T/api/decide")
 wait "$AIP"
 [ "$st" = 200 ] && [ ! -f "$PROT/m2.txt" ] && res ok "直接 TLS：以正確密鑰一鍵批准並執行" || res fail "直接 TLS 批准（st=$st, $(cat "$TMP/m2.out")）"
 stop_gate
@@ -237,6 +247,8 @@ out=$(runuser -u mcpdev -- bash "$TMP/install.sh" cloudflare-tunnel --hostname a
 
 # 7. Access 信箱標頭只記入紀錄，不能代替密鑰
 reset_log; write_conf "127.0.0.1" "$PORT" ""
+python3 -c 'import json
+p="/etc/aigate/config.json"; c=json.load(open(p)); c["approval_web"]["trust_access_header"]=True; json.dump(c,open(p,"w"))'
 start_gate
 st=$(code_of -H 'Cf-Access-Authenticated-User-Email: owner@example.com' "http://127.0.0.1:$PORT/api/pending")
 [ "$st" = 401 ] && res ok "只有 Access 信箱標頭、沒有審批密鑰時，不能讀取待審批清單（401）" || res fail "Access 標頭被當成驗證（st=$st）"
@@ -247,7 +259,7 @@ sleep 1
 pend=$(curl -s -H "X-Approval-Secret: $SECRET" "http://127.0.0.1:$PORT/api/pending")
 RID=$(pfield "$pend" request_id); TOK=$(pfield "$pend" token)
 st=$(code_of -X POST -H "X-Approval-Secret: $SECRET" -H 'Cf-Access-Authenticated-User-Email: owner@example.com' -H 'Content-Type: application/json' \
-  -d "{\"request_id\":\"$RID\",\"token\":\"$TOK\",\"decision\":\"approve\"}" "http://127.0.0.1:$PORT/api/decide")
+  -d "{\"request_id\":\"$RID\",\"token\":\"$TOK\",\"decision\":\"approve\",\"confirm\":\"m3.txt\"}" "http://127.0.0.1:$PORT/api/decide")
 wait "$AIP" || true
 if [ "$st" = 200 ] && grep -q '"access_email": "owner@example.com"' "$LOG/log.jsonl" && grep -q '"access_email_verified": false' "$LOG/log.jsonl"; then
   res ok "Access 信箱標頭寫入紀錄，並標明未經閘門驗證"

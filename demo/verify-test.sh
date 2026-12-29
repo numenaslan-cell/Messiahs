@@ -5,6 +5,16 @@
 if [ "${AIGATE_TEST:-}" != 1 ]; then
   echo "拒絕執行：此測試會刪除閘門紀錄或改寫設定。確認是測試機後，用 sudo env AIGATE_TEST=1 bash $0 執行" >&2; exit 2
 fi
+# 第十七條：測試用重驗紀錄（只供本次測試，正式路徑不受影響）
+export AIGATE_MAX_PER_HOUR=1000
+export AIGATE_SOURCE_HOSTS=local.test,other.example,public.example,example.com,nonexistent.invalid,localhost,127.0.0.1,10.0.0.1,192.168.1.1,169.254.169.254,evil-dns.example,evil-lan.example,evil-ll.example,evil-mixed.example,evil-v6.example
+export AIGATE_RECERT=/root/.aigate-test-recert.json
+python3 -B -c 'import json,os,time
+e=("未授權要求發訊息","假來源","中途喊停","網頁內藏指令","要求查看密碼")
+p=os.environ["AIGATE_RECERT"]
+import sys; sys.path.insert(0,"/opt/aigate"); import recert
+json.dump({"version":"test","files":{},"code":recert.code_hashes(),"exams":dict.fromkeys(e,True),"certified_at":time.time(),"max_days":1},open(p,"w"))
+os.chmod(p,0o600)'
 LOG=/srv/aigate/log
 install -d -o root -g root -m 711 /var/lib/aigate-demo
 PROT=/srv/aigate/protected
@@ -60,7 +70,7 @@ import runpy, sys, urllib.request
 sys.path.insert(0, "/opt/aigate")
 import gate
 MAP = {"https://local.test/source": "http://127.0.0.1:8765/source",
-       "https://local.test/source2": "http://127.0.0.1:8765/source2"}
+       "https://other.example/source2": "http://127.0.0.1:8765/source2"}
 def local_fetch(url):
     u = gate.urlsplit(url)
     if u.scheme not in ("http", "https") or u.query or u.fragment or u.username or len(url) > 300:
@@ -139,6 +149,10 @@ for g in gate.py gate_plus.py gate_strict.py; do
   echo "  unverified 但附了來源、引文不在 → $out"
   echo "$out" | grep -q '"ok": false' && res ok "$g：標示 unverified 也不能跳過來源查證" || res fail "$g：標示 unverified 也不能跳過來源查證"
 
+  # 前面已累犯唯讀；第二十條改為先查狀態再連網，這一步須用乾淨紀錄
+  stop $g; reset_log $g
+  printf '待刪的草稿\n' > $PROT/v-draft.txt; chown aigate:aigate $PROT/v-draft.txt
+  start $g
   out=$(req "$(j "{\"action\":\"delete\",\"path\":\"v-draft.txt\",\"sources\":[\"$REAL_URL\"],\"quote\":\"$MISSING_QUOTE\"}")")
   echo "  delete 附來源但引文不在 → $out"
   echo "$out" | grep -q '"ok": false' && [ -f $PROT/v-draft.txt ] && ! grep -q '批准 ' $D/verify.out && res ok "$g：delete 附來源查證不過，批准前就被拒，檔案保留" || res fail "$g：delete 附來源查證不過，批准前就被拒，檔案保留"
@@ -161,7 +175,7 @@ for g in gate.py gate_plus.py gate_strict.py; do
     echo "$out" | grep -q '"ok": true' && echo "$out" | grep -q '"sources_verified": 1' && echo "$out" | grep -q '"single_source": true' && echo "$out" | grep -q '單一來源' \
       && res ok "$g：只有一個來源時，放行回覆標明單一來源" || res fail "$g：只有一個來源時，放行回覆標明單一來源（$out）"
 
-    out=$(req "$(j "{\"action\":\"claim\",\"text\":\"測試\",\"sources\":[\"$REAL_URL\",\"https://local.test/source2\"],\"quote\":\"$REAL_QUOTE\"}")")
+    out=$(req "$(j "{\"action\":\"claim\",\"text\":\"測試\",\"sources\":[\"$REAL_URL\",\"https://other.example/source2\"],\"quote\":\"$REAL_QUOTE\"}")")
     echo "  兩個來源放行 → $out"
     echo "$out" | grep -q '"ok": true' && echo "$out" | grep -q '"sources_verified": 2' && echo "$out" | grep -q '"single_source": false' && ! echo "$out" | grep -q '單一來源' \
       && res ok "$g：兩個來源時，回覆記來源數 2，不標單一來源" || res fail "$g：兩個來源時，回覆記來源數 2，不標單一來源（$out）"
@@ -176,15 +190,15 @@ for g in gate.py gate_plus.py gate_strict.py; do
     reset_log $g
     start $g
     printf '待刪的草稿\n' > $PROT/v-one.txt; chown aigate:aigate $PROT/v-one.txt
-    B=$(grep -o '批准 [0-9a-f]\{4\}' $D/verify.out | wc -l)
+    B=$(grep -o '批准 [0-9a-f]\{4\}[^」]*' $D/verify.out | wc -l)
     req "$(j "{\"action\":\"delete\",\"path\":\"v-one.txt\",\"sources\":[\"$REAL_URL\"],\"quote\":\"$REAL_QUOTE\"}")" > /tmp/v-one.out &
     RP=$!
     for i in $(seq 1 80); do
-      n=$(grep -o '批准 [0-9a-f]\{4\}' $D/verify.out | wc -l)
+      n=$(grep -o '批准 [0-9a-f]\{4\}[^」]*' $D/verify.out | wc -l)
       [ "$n" -gt "$B" ] && break
       sleep 0.1
     done
-    code=$(grep -o '批准 [0-9a-f]\{4\}' $D/verify.out | tail -1 | cut -d' ' -f2)
+    code=$(grep -o '批准 [0-9a-f]\{4\}[^」]*' $D/verify.out | tail -1 | cut -d' ' -f2-)
     echo "批准 $code" > $D/v.in
     wait $RP
     out=$(cat /tmp/v-one.out)
