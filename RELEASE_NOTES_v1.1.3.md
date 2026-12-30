@@ -12,6 +12,7 @@
   - 只作顯示與反思，不改權限；權限依第十九條。
 - 原有附則文字（含由來）未刪改。
 - `gate/appendix6.py` 新增 `inner(v)` 與 `distance_popcount(a, b)`，並在 `demo/appendix-test.py` 補上手算值測試。燈號顯示未改。
+- 修正：`distance_popcount(a, b)` 原本使用 Python 3.10 才有的 `int.bit_count()`，與本專案標明的 Python 3.9+ 不符；改用與既有 `distance()` 相同的 `bin(x).count("1")`，Python 3.9 也能執行。
 
 ## 測試狀態與限制
 

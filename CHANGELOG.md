@@ -9,6 +9,7 @@
 - `gate/appendix6.py` 新增 `inner(v)` 與 `distance_popcount(a, b)`；`demo/appendix-test.py` 新增對應測試。
 
 ### 變更
+- `distance_popcount(a, b)` 改用 `bin(x).count("1")`，不用 Python 3.10 才有的 `int.bit_count()`，符合專案標明的 Python 3.9+。
 - `mcp/mcp_gate.py` 版本字串改為 1.1.3。閘門行為不變。
 - 憲法條文未改；附錄 SHA-256 與全文同步更新；修憲與編輯紀錄新增 2026-12-30 一條。
 

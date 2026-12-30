@@ -22,7 +22,7 @@ def reverse(v): return int(f"{_v(v):06b}"[::-1], 2)
 def distance(a, b): return bin(_v(a) ^ _v(b)).count("1")
 def distance_popcount(a, b):
     """距離的另一種寫法：d(A,B) = popcount(A ⊕ B)，與 distance() 的 Σ|aᵢ−bᵢ| 相等。只作顯示。"""
-    return (_v(a) ^ _v(b)).bit_count()
+    return bin(_v(a) ^ _v(b)).count("1")
 def inner(v):
     """中間位重組（只作顯示與反思，不改權限；權限依第十九條）。
     取 V 的位2、3、4 放低三位，位3、4、5 放高三位：

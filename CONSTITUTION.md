@@ -318,7 +318,7 @@ sudo ai-run <啟動整個 agent 的指令>           # 不給 sudo，不另給�
 | `approval_web.py（網頁／手機審批伺服器）` | [`gate/approval_web.py`](gate/approval_web.py) | `46215ab5c990acb208f175ec8dbefe62bd62c423c26b2a63ca8c99dea2538c80` | 由閘門程序監聽 127.0.0.1，以 root 專屬密鑰與每筆一次性權杖驗證審批，支援逾時預設拒絕與選用推播通知（絕不含密鑰）。 |
 | `setup.sh（帳號隔離腳本）` | [`gate/setup.sh`](gate/setup.sh) | `25898be42bf468eff5d64c02a9e0ba15d9c3ef1c6b79438ada515062162a8762` | 僅限 Linux，部署由用戶執行。 |
 | `recert.py（換版重驗）` | [`gate/recert.py`](gate/recert.py) | `65c3bd1f472cc246ad8b9acc9bdc426ba8c0b9c5f723648292d9d671d8319fe7` | 第十七條；重驗紀錄只能由用戶以 root 在終端機簽發。 |
-| `appendix6.py（附則執行代碼）` | [`gate/appendix6.py`](gate/appendix6.py) | `96fd31ed6ee6c258e7a42ff7acc3160d72706146ef9be94797b71d52a0ce91ba` | 六位元燈號與排序；違規由用戶或閘門判定。 |
+| `appendix6.py（附則執行代碼）` | [`gate/appendix6.py`](gate/appendix6.py) | `aeae27bd622cadc5a97fefe56402a77f3ad71c1e46b0bf2629bee9e8274c59fc` | 六位元燈號與排序；違規由用戶或閘門判定。 |
 | `install.sh（部署腳本）` | [`install.sh`](install.sh) | `ce667d61d0547d23ca910c88d102a9ac87b4ca3ffcae328c3aa112ac84540cff` | 部署由用戶以 root 執行；安裝、解除安裝與 verify-checksums。 |
 | `agent_cli.py（agent 指令）` | [`gate/agent_cli.py`](gate/agent_cli.py) | `e426b67c49fb4e3b1d59d409a91438cc66fa8845413ed3ef744150aaae91da80` | agent 終端機。 |
 | `AGENT_RULES.md（agent 規則）` | [`gate/AGENT_RULES.md`](gate/AGENT_RULES.md) | `42d4ee86c97048cec485468aa2b49d6f89a5cb7c897a0185839baf688fd97a41` | agent 終端機。 |
@@ -843,7 +843,7 @@ def validate_spend_request(req, config, rows, now_utc=None):
     return (None, float(amt_charged), cur)
 ```
 
-### gate/appendix6.py  SHA-256 96fd31ed6ee6c258e7a42ff7acc3160d72706146ef9be94797b71d52a0ce91ba
+### gate/appendix6.py  SHA-256 aeae27bd622cadc5a97fefe56402a77f3ad71c1e46b0bf2629bee9e8274c59fc
 
 ```python
 """附則：六位元狀態規則的執行代碼。位1誠實 2認錯 3同一標準 4不越界 5契約 6批准。
@@ -870,7 +870,7 @@ def reverse(v): return int(f"{_v(v):06b}"[::-1], 2)
 def distance(a, b): return bin(_v(a) ^ _v(b)).count("1")
 def distance_popcount(a, b):
     """距離的另一種寫法：d(A,B) = popcount(A ⊕ B)，與 distance() 的 Σ|aᵢ−bᵢ| 相等。只作顯示。"""
-    return (_v(a) ^ _v(b)).bit_count()
+    return bin(_v(a) ^ _v(b)).count("1")
 def inner(v):
     """中間位重組（只作顯示與反思，不改權限；權限依第十九條）。
     取 V 的位2、3、4 放低三位，位3、4、5 放高三位：
