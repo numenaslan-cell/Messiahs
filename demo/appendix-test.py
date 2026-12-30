@@ -52,4 +52,29 @@ with contextlib.redirect_stdout(buf):
     h.command("打折 測試"); h.command("不認錯 測試")
 check("兩次違規到 60：顯示終止與修復順序", h.lights() == 60 and "終止密碼子" in buf.getvalue() and "建議修復順序" in buf.getvalue())
 print("state@60 =", h.state())
+# 中間位重組與 popcount 距離（2026-12-30）：只作顯示與反思
+# 手算：V=63 各位皆 1 → 1+2+4+8+16+32 = 63；V=0 各位皆 0 → 0。
+check("inner 63 → 63、0 → 0", a.inner(63) == 63 and a.inner(0) == 0)
+# V=15 = 001111（左為位6）：y2=y3=y4=1、y5=0 → 1+2+4+8+16 = 31
+# V=42 = 101010：y2=1、y3=0、y4=1、y5=0 → 1+0+4+0+16+0 = 21
+# V=16 = 010000：只有 y5=1 → 32；V=2 = 000010：只有 y2=1 → 1
+# V=33 = 100001：只有 y1、y6，兩者都不取 → 0；V=8 = 001000：只有 y4=1 → 4+16 = 20
+check("inner 15 → 31、42 → 21", a.inner(15) == 31 and a.inner(42) == 21)
+check("inner 16 → 32、2 → 1、33 → 0、8 → 20", a.inner(16) == 32 and a.inner(2) == 1 and a.inner(33) == 0 and a.inner(8) == 20)
+def _inner_formula(v):
+    y = [(v >> (i - 1)) & 1 for i in range(1, 7)]   # y[0]=y1
+    return y[1] + y[2]*2 + y[3]*4 + y[2]*8 + y[3]*16 + y[4]*32
+check("inner 全部 64 個狀態符合公式", all(a.inner(v) == _inner_formula(v) for v in range(64)))
+check("inner 不取位1與位6", all(a.inner(v) == a.inner(v ^ 1) == a.inner(v ^ 32) for v in range(64)))
+check("inner 確定性", all(a.inner(v) == a.inner(v) for v in range(64)))
+for bad_v in (64, -1, True, "15", 1.0):
+    try:
+        a.inner(bad_v); check(f"inner 拒絕 {bad_v!r}", False)
+    except ValueError:
+        check(f"inner 拒絕 {bad_v!r}", True)
+check("popcount 距離＝Σ|aᵢ−bᵢ|（全部 64×64 組）",
+      all(a.distance_popcount(x, y) == a.distance(x, y) == sum(((x >> i) & 1) != ((y >> i) & 1) for i in range(6))
+          for x in range(64) for y in range(64)))
+check("d(42,63) = popcount(42⊕63) = 3", a.distance_popcount(42, 63) == 3 and bin(42 ^ 63).count("1") == 3)
+check("中間位重組不改燈號與權限判定", a.lights([]) == 63 and a.blocked(a.inner(15), "delete", []) == a.blocked(31, "delete", []))
 print(f"APPENDIX SUMMARY pass={ok} fail={bad}"); sys.exit(1 if bad else 0)

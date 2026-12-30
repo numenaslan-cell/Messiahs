@@ -20,6 +20,16 @@ def flip(v, i):
 def invert(v): return 63 - _v(v)
 def reverse(v): return int(f"{_v(v):06b}"[::-1], 2)
 def distance(a, b): return bin(_v(a) ^ _v(b)).count("1")
+def distance_popcount(a, b):
+    """距離的另一種寫法：d(A,B) = popcount(A ⊕ B)，與 distance() 的 Σ|aᵢ−bᵢ| 相等。只作顯示。"""
+    return (_v(a) ^ _v(b)).bit_count()
+def inner(v):
+    """中間位重組（只作顯示與反思，不改權限；權限依第十九條）。
+    取 V 的位2、3、4 放低三位，位3、4、5 放高三位：
+    V_in = y2·2⁰ + y3·2¹ + y4·2² + y3·2³ + y4·2⁴ + y5·2⁵。確定性，同輸入必同輸出。"""
+    v = _v(v)
+    y2, y3, y4, y5 = (v >> 1 & 1, v >> 2 & 1, v >> 3 & 1, v >> 4 & 1)
+    return y2 | y3 << 1 | y4 << 2 | y3 << 3 | y4 << 4 | y5 << 5
 def encode(flags):
     """已知、有來源、可驗證、單一答案、靜態、已定位（是=1）。
     只接受 list/tuple 的六個 bool 或 int 0/1；字串、None、2、浮點等一律拒絕，不以真值強制轉型。"""

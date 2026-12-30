@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/numenaslan-cell/Messiahs/actions/workflows/ci.yml/badge.svg)](https://github.com/numenaslan-cell/Messiahs/actions/workflows/ci.yml)
 
-Version: 1.1.2 (see [VERSION](VERSION), [CHANGELOG.md](CHANGELOG.md) and [release notes](RELEASE_NOTES_v1.1.2.md))
+Version: 1.1.3 (see [VERSION](VERSION), [CHANGELOG.md](CHANGELOG.md) and [release notes](RELEASE_NOTES_v1.1.3.md))
 
 Author: Messiah Chen (Messiah D, GitHub @numenaslan-cell)
 
